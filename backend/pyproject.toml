@@ -1,0 +1,54 @@
+[project]
+name = "miveralta-assistant"
+version = "0.1.0"
+description = ""
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "fastapi (>=0.115)",
+    "uvicorn[standard] (>=0.55.0,<0.56.0)",
+    "pydantic-settings (>=2.16.4,<3.0.0)",
+    "sqlalchemy[asyncio] (>=2)",
+    "asyncpg (>=0.32.0,<0.33.0)",
+    "alembic (>=1.20.1,<2.0.0)"
+]
+
+
+[tool.poetry]
+package-mode = false
+
+[build-system]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.poetry.group.dev.dependencies]
+pytest = "^9.2.0"
+pytest-asyncio = "^1.5.0"
+httpx = "^0.29.0"
+ruff = "^0.17.6"
+mypy = "^2.4.1"
+
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC", "S"]
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106"]
+
+[tool.ruff.lint.isort]
+known-third-party = ["alembic"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["tests"]
