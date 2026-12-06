@@ -122,6 +122,62 @@ async def enrolled_device(
     return session
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/captures",
+        "/captures/{id}",
+        "/attachments/{id}/content",
+        "/conversations/current",
+        "/conversations/{id}/messages",
+        "/interactions",
+        "/interactions/{id}",
+        "/actions",
+        "/integrations",
+    ],
+)
+async def test_content_routes_require_active_member_session(env: Env, path: str) -> None:
+    url = API + path.format(id=uuid.uuid4())
+    admin_cookie = {"Cookie": f"miveralta_admin={env.admin.cookies['miveralta_admin']}"}
+    for headers in ({}, bearer("invalid-token"), admin_cookie):
+        denied = await env.member.get(url, headers=headers)
+        assert denied.status_code == 401
+        assert denied.json()["error"]["code"] == "unauthorized"
+
+    member = await enrolled_device(env)
+    headers = bearer(member["access_token"])
+    response = await env.member.get(url, headers=headers)
+    assert response.status_code == 501
+    assert response.json()["error"]["code"] == "not_implemented"
+
+    assert (await env.member.post(f"{API}/auth/logout", headers=headers)).status_code == 204
+    revoked = await env.member.get(url, headers=headers)
+    assert revoked.status_code == 401
+    assert revoked.json()["error"]["code"] == "session_revoked"
+
+
+async def test_capture_patch_with_original_text_is_rejected(env: Env) -> None:
+    member = await enrolled_device(env)
+    response = await env.member.patch(
+        f"{API}/captures/{uuid.uuid4()}",
+        json={"visibility": "private", "text": "rewritten"},
+        headers=bearer(member["access_token"]),
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+async def test_capture_create_requires_idempotency_key(env: Env) -> None:
+    member = await enrolled_device(env)
+    response = await env.member.post(
+        f"{API}/captures",
+        json={"source": "chat_text", "text": "hi", "client_created_at": "2026-12-06T17:00:00Z"},
+        headers=bearer(member["access_token"]),
+    )
+    assert response.status_code == 422
+    assert ["header", "Idempotency-Key"] in [d["loc"] for d in response.json()["error"]["details"]]
+
+
 # --- Happy path ------------------------------------------------------------------------------
 
 

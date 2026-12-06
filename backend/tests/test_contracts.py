@@ -4,7 +4,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from httpx import AsyncClient
 from pydantic import BaseModel, TypeAdapter
 
 from app.api.openapi_export import render_openapi
@@ -24,7 +23,6 @@ MODELS: dict[str, Any] = {
     for name, obj in vars(module).items()
     if isinstance(obj, type) and issubclass(obj, common.ApiModel) and obj is not common.ApiModel
 } | UNIONS
-CAPTURE_ID = "0193a1b2-0000-7000-8000-000000000020"
 
 
 def resolve_model(name: str) -> Any:
@@ -98,29 +96,6 @@ def test_capture_original_is_not_patchable() -> None:
     with pytest.raises(ValueError):
         assistant.CapturePatch.model_validate({"visibility": "family", "original": {"text": "x"}})
     assert set(assistant.CapturePatch.model_fields) == {"visibility"}
-
-
-async def test_capture_patch_with_original_text_is_rejected(client: AsyncClient) -> None:
-    response = await client.patch(
-        f"/api/v1/captures/{CAPTURE_ID}", json={"visibility": "private", "text": "rewritten"}
-    )
-    assert response.status_code == 422
-    assert response.json()["error"]["code"] == "validation_error"
-
-
-async def test_capture_create_requires_idempotency_key(client: AsyncClient) -> None:
-    response = await client.post(
-        "/api/v1/captures",
-        json={"source": "chat_text", "text": "hi", "client_created_at": "2026-12-06T17:00:00Z"},
-    )
-    assert response.status_code == 422
-    assert ["header", "Idempotency-Key"] in [d["loc"] for d in response.json()["error"]["details"]]
-
-
-async def test_unimplemented_contract_route_returns_envelope(client: AsyncClient) -> None:
-    response = await client.get("/api/v1/captures/0193a1b2-0000-7000-8000-000000000001")
-    assert response.status_code == 501
-    assert response.json()["error"]["code"] == "not_implemented"
 
 
 def test_every_api_model_forbids_unknown_fields() -> None:
