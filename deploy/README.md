@@ -37,3 +37,14 @@ Files in `deploy/web-folders/` are drop-ins for `../web-projects/web-folders`:
 To roll out a new image, set `ASSISTANT_IMAGE` to the digest shown in the "Build and publish" run summary and run `docker compose up -d --no-deps assistant-migrate assistant-api`. MIV-24 automates this.
 
 `MIVERALTA_PROBE_TOKEN` must be unset (or blank) in production; the API refuses to start in production when it is set.
+
+## Android release signing
+
+- Keystore: PKCS12, alias `miveralta-assistant`, RSA 4096, valid until 2054.
+  Owner copy lives outside the repo in `~/.config/miveralta-assistant/` (`release.p12` + `release.password`).
+  **Back both up offline** — losing them makes app updates impossible.
+- Certificate SHA-256: `77:C2:01:2C:85:44:95:E4:87:A6:7B:B6:B4:6B:30:A9:D9:DC:52:64:7D:1E:2C:9B:CA:78:A8:6C:F9:9D:BF:26`
+- GitHub secrets: `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`.
+- `build-deploy.yml` job `build-android-release` builds `assembleRelease`, fails unless the
+  signer digest matches the fingerprint above, and uploads artifact `miveralta-assistant-<sha>`.
+  `versionCode` = workflow run number.
