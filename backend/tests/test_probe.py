@@ -69,5 +69,16 @@ def test_production_rejects_probe_token() -> None:
 
 
 def test_production_accepts_blank_probe_token() -> None:
-    settings = Settings(_env_file=None, environment=Environment.PRODUCTION, probe_token="")
+    settings = Settings(
+        _env_file=None,
+        environment=Environment.PRODUCTION,
+        probe_token="",
+        secret_key="x" * 32,
+    )
     assert not settings.probe_enabled
+
+
+@pytest.mark.parametrize("secret", [None, "", "short"])
+def test_staging_requires_strong_secret_key(secret: str | None) -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, environment=Environment.STAGING, secret_key=secret)
