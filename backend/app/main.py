@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import health
+from app.api import admin_web, health
 from app.api.v1 import admin, member, probe
 from app.core.config import Settings, get_settings
 from app.core.errors import install_error_handlers
@@ -43,4 +43,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(admin.router)
     if settings.probe_enabled:
         app.include_router(probe.router)
+    if settings.admin_static_dir is not None:
+        app.include_router(admin_web.router(settings.admin_static_dir))
     return app

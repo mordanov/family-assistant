@@ -7,7 +7,9 @@ docker-compose -f deploy/compose.local.yml up -d --build   # db on 127.0.0.1:554
 cd backend && poetry run pytest -q                           # uses the assistant_test database
 ```
 
-The local probe credential defaults to `local-probe-token`. The debug Android build targets `http://10.0.2.2:8000/` (the emulator's host address).
+The local probe credential defaults to `local-probe-token`. The admin Web UI is at http://127.0.0.1:8000/admin/ (user `admin`, password `local-admin-password`). For UI work, run `npm run dev` in `admin-web/`; it proxies `/api` to the local API.
+
+Both Android builds target `https://assistant.miveralta.ru/`; set `MIVERALTA_API_BASE_URL` at build time to point a build elsewhere (debug builds allow cleartext to `10.0.2.2` and `localhost`).
 
 ## VPS preflight (MIV-01, read-only)
 
@@ -37,6 +39,26 @@ Files in `deploy/web-folders/` are drop-ins for `../web-projects/web-folders`:
 To roll out a new image, set `ASSISTANT_IMAGE` to the digest shown in the "Build and publish" run summary and run `docker compose up -d --no-deps assistant-migrate assistant-api`. MIV-24 automates this.
 
 `MIVERALTA_PROBE_TOKEN` must be unset (or blank) in production; the API refuses to start in production when it is set.
+
+## Identity secrets (MIV-04)
+
+Set these in the VPS `.env` **before** rolling out an image with MIV-04; otherwise the API refuses to start:
+
+| Variable | Value |
+| --- | --- |
+| `ASSISTANT_SECRET_KEY` | `openssl rand -base64 48`. Keys every token and code hash; changing it signs out every device and admin session. |
+| `ASSISTANT_ADMIN_USERNAME` | Administrator login (default `admin`). |
+| `ASSISTANT_ADMIN_BOOTSTRAP_PASSWORD` | 12+ characters. Creates the administrator on first start only; it never overwrites an existing password, so it can be removed afterwards. |
+
+The admin Web UI is served by the API at `https://assistant.miveralta.ru/admin/` (`/` redirects there).
+
+**Forgotten admin password.** On the VPS, in `web-folders`, put the new password into `ASSISTANT_ADMIN_BOOTSTRAP_PASSWORD` in `.env`, then run:
+
+```bash
+docker compose run --rm --no-deps assistant-api python -m scripts.reset_admin_password
+```
+
+It sets that password, re-enables the administrator, signs out all admin sessions, and records an audit event.
 
 ## Android release signing
 

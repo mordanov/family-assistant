@@ -1,5 +1,6 @@
 from enum import StrEnum
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -26,6 +27,8 @@ class Settings(BaseSettings):
     admin_bootstrap_password: SecretStr | None = None
     family_name: str = "Miveralta"
     family_timezone: str = "Europe/Madrid"
+    # Built admin Web UI (admin-web/dist); served at /admin when set.
+    admin_static_dir: Path | None = None
 
     enrollment_ttl_seconds: int = 600
     enrollment_poll_interval_seconds: int = 3

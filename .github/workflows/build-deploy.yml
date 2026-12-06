@@ -35,7 +35,8 @@ jobs:
       - id: build
         uses: docker/build-push-action@v6
         with:
-          context: backend
+          context: .
+          file: backend/Dockerfile
           push: true
           tags: ghcr.io/${{ github.repository_owner }}/miveralta-assistant-backend:sha-${{ github.sha }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
