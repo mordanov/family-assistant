@@ -36,7 +36,34 @@ Files in `deploy/web-folders/` are drop-ins for `../web-projects/web-folders`:
    `docker compose run --rm --entrypoint certbot certbot certonly --webroot --webroot-path /var/www/certbot --agree-tos --non-interactive --keep-until-expiring -d assistant.miveralta.ru`
    Nginx switches to HTTPS on its next certificate poll (up to 5 minutes).
 
-To roll out a new image, set `ASSISTANT_IMAGE` to the digest shown in the "Build and publish" run summary and run `docker compose up -d --no-deps assistant-migrate assistant-api`. MIV-24 automates this.
+For MIV-06, apply the updated Assistant Compose definitions and nginx templates together.
+Set `ASSISTANT_IMAGE` to the digest shown in the "Build and publish" run summary before
+starting the new services. Keep migrations separate so a failed migration blocks the rollout:
+
+```bash
+docker compose run --rm --no-deps assistant-migrate
+docker compose up -d --no-deps --wait assistant-api assistant-worker assistant-scheduler
+```
+
+Reload nginx through the shared stack's deployment procedure after updating the Assistant
+templates. The API defaults to 25 MiB per attachment, plus bounded multipart overhead; the
+Assistant virtual host allows 26 MiB. If raising the API limit, raise the proxy cap accordingly.
+Back up the `assistant-attachments` volume together with PostgreSQL. Do not remove either
+volume during rollback. MIV-24 automates rollout.
+
+The worker claims `capture.process` jobs; the scheduler recovers expired leases and exhausted
+jobs. The built-in processor records intake as `needs_review`; AI interpretation is added in
+MIV-08. To inspect failed jobs (only IDs, types, safe codes, and timing) or queue a new version:
+
+```bash
+docker compose exec assistant-worker python -m scripts.capture_jobs dead --limit 25
+docker compose exec assistant-worker python -m scripts.capture_jobs reprocess \
+  --family-id FAMILY_UUID --member-id OWNER_UUID --capture-id CAPTURE_UUID \
+  --idempotency-key REQUEST_UUID --version intake-v2
+```
+
+The reprocessing command requires the current owner to be an active member. It does not
+change the original capture or replace earlier interpretations.
 
 `MIVERALTA_PROBE_TOKEN` must be unset (or blank) in production; the API refuses to start in production when it is set.
 

@@ -2,13 +2,32 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AnyHttpUrl, Field, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    AnyHttpUrl,
+    AwareDatetime,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 from app.api.v1.schemas.common import ApiModel, RecordRef, Visibility
 
 CaptureSource = Literal["chat_text", "chat_voice", "share_text", "share_url", "share_file"]
 CaptureStatus = Literal["received", "processing", "processed", "needs_review", "failed"]
 AttachmentKind = Literal["audio", "image", "file"]
+
+
+def _validate_original_url(value: str) -> str:
+    AnyHttpUrl(value)
+    return value
+
+
+OriginalUrl = Annotated[
+    str,
+    Field(min_length=1, max_length=2083, json_schema_extra={"format": "uri"}),
+    AfterValidator(_validate_original_url),
+]
 
 
 class Attachment(ApiModel):
@@ -23,7 +42,7 @@ class Attachment(ApiModel):
 class CaptureCreate(ApiModel):
     source: CaptureSource
     text: Annotated[str, StringConstraints(max_length=20_000)] | None = None
-    url: AnyHttpUrl | None = None
+    url: OriginalUrl | None = None
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=10)
     conversation_id: UUID | None = Field(
         default=None, description="Omit to post into the member's current conversation."
@@ -31,7 +50,9 @@ class CaptureCreate(ApiModel):
     visibility: Visibility | None = Field(
         default=None, description="Only when the member chose explicitly; otherwise policy decides."
     )
-    client_created_at: datetime = Field(description="When the member captured it on the device.")
+    client_created_at: AwareDatetime = Field(
+        description="When the member captured it on the device."
+    )
 
     @model_validator(mode="after")
     def _has_content(self) -> "CaptureCreate":
@@ -44,7 +65,7 @@ class CaptureOriginal(ApiModel):
     """Exactly what the member sent. Never rewritten; corrections live elsewhere."""
 
     text: str | None
-    url: AnyHttpUrl | None
+    url: OriginalUrl | None
     attachments: list[Attachment]
 
 
@@ -56,7 +77,7 @@ class Failure(ApiModel):
 
 class Capture(ApiModel):
     id: UUID
-    conversation_id: UUID
+    conversation_id: UUID | None = Field(description="Only returned to the conversation owner.")
     source: CaptureSource
     original: CaptureOriginal
     transcript: str | None = None

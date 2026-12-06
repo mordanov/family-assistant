@@ -6,4 +6,4 @@
       primary_var: ASSISTANT_PRIMARY_DOMAIN
       server_names_var: ASSISTANT_SERVER_NAMES
     health_path: /health/ready
-    compose_services: [assistant-db, assistant-migrate, assistant-api]
+    compose_services: [assistant-db, assistant-migrate, assistant-api, assistant-worker, assistant-scheduler]

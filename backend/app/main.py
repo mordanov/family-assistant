@@ -10,6 +10,7 @@ from app.core.config import Settings, get_settings
 from app.core.errors import install_error_handlers
 from app.core.logging import configure_logging, request_context_middleware
 from app.core.ratelimit import RateLimiter
+from app.domains.capture.attachments import UploadLimitMiddleware
 from app.domains.identity.bootstrap import ensure_admin
 from app.infrastructure.db import Database
 
@@ -36,6 +37,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.db = db
     app.state.rate_limiter = RateLimiter()
+    app.add_middleware(UploadLimitMiddleware, max_bytes=settings.attachment_max_bytes)
     app.middleware("http")(request_context_middleware)
     install_error_handlers(app)
     app.include_router(health.router)

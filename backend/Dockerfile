@@ -16,6 +16,7 @@ RUN poetry install --only main --no-root
 FROM python:3.13-slim
 RUN useradd --system --uid 10001 --home /app assistant
 WORKDIR /app
+RUN install -d -m 0700 -o assistant /app/data/attachments
 ENV PATH="/app/.venv/bin:${PATH}" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     MIVERALTA_ADMIN_STATIC_DIR=/app/admin_static
 COPY --from=build /app/.venv /app/.venv

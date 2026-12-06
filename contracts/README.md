@@ -105,8 +105,10 @@ on the result of a scoped single-record lookup.
   referenced target; omit inaccessible references and derived fields. A local projection does not
   grant provider access or override the source's current permissions.
 
-The shared policy is available now; actual content reads, workers and projections must wire it in
-when their storage and handlers are implemented.
+Captures, attachments, and the capture worker apply this policy. An uploaded attachment is
+private until linked to a capture and then follows that capture's current visibility. An
+attachment can be linked to one capture, only by its uploader. Shared capture responses omit
+the owner's private conversation ID (`conversation_id: null` for other members).
 
 ## Asynchronous state and recovery
 
@@ -116,6 +118,13 @@ Lifecycle of a capture:
 2. The worker moves it through `processing`, then to `processed`, `needs_review` or `failed`.
 3. A `failed` capture is never deleted. Its `failure.retryable` flag drives
    `POST /captures/{id}/retry`.
+
+Original captures default to `private` until explicitly shared. Capture create, attachment upload,
+and retry accept a member-scoped idempotency key; a repeated create returns `200` without
+enqueuing another run. Attachment uploads use multipart and reject oversized or unsupported
+content. A retryable job attempt moves the run and capture back to `received` with bounded
+backoff. A successful run stores a separate versioned result; MIV-06 records `needs_review`
+until the interpretation path in MIV-08 is available.
 
 Android status labels:
 
