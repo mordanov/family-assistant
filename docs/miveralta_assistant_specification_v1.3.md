@@ -223,7 +223,7 @@ questions for the implementation agent.
 | Relationships | `both` | Create only highly reliable, obvious relationships automatically; suggest uncertain relationships for user approval. |
 | Autonomy | `safe` | Execute low-risk, reversible, clearly authorized operations automatically; require confirmation for consequential, destructive, externally visible, or ambiguous operations. |
 | Memory visibility | `family` | Family visibility is the default for durable family knowledge. Users can explicitly mark an item private. |
-| Client platform | Native Android only | Kotlin + Jetpack Compose. No PWA, web client, Android app, or iOS client in v1.3. |
+| Client platforms | Android assistant and admin-only Web UI | Kotlin + Jetpack Compose for members. No web assistant, PWA, Telegram bot, or iOS client in v1.3. |
 | Ordinary-user authentication | Administrator-approved enrollment | User enters display name, receives a 12-digit code in three groups, and waits for manual administrator approval. No ordinary-user password or email required. |
 | Administrator authentication | Username/password bootstrap | Dedicated administrator account bootstrapped from `.env`; store Argon2id hash and use environment credential only for controlled bootstrap/recovery. |
 
@@ -282,13 +282,16 @@ support multiple families.
 
 | Role | Description |
 |---|---|
-| `administrator` | Dedicated administrative identity. Can approve/reject enrollment, manage users/devices, configure family settings and integrations, and use all ordinary assistant features. |
+| `administrator` | Dedicated Web UI identity. Can approve/reject enrollment, manage users/devices, configure family settings and integrations, and review the administrative audit log. Cannot enroll an Android device or use the assistant with this identity. |
 | `member` | Ordinary family user. Can use assistant and family features, but cannot approve registrations or administer users/system settings. |
 
 The administrator is a real database identity with a normal user ID and
 family membership plus the administrator role. Do not implement the
 administrator as a hard-coded bypass identity. The initial administrator
 is bootstrapped from environment configuration.
+
+A person who also wants to use the Android assistant enrolls separately
+as a `member`, with a distinct user identity.
 
 Do not assume the administrator can read every private record. Private
 record access follows the same explicit visibility policy unless the
@@ -456,6 +459,10 @@ flowchart TB
         ANDROID["Native Android App"]
     end
 
+    subgraph ADMIN_CLIENT["Administration"]
+        WEB["Admin-only Web UI"]
+    end
+
     subgraph BACKEND["FastAPI Modular Monolith"]
         API["API Layer"]
         AUTH["Identity & Access"]
@@ -485,7 +492,7 @@ flowchart TB
         MOV["Movies Catalog"]
     end
 
-    TG --> API
+    ANDROID --> API
     WEB --> API
     API --> AUTH
     API --> CAP
@@ -657,10 +664,10 @@ miveralta-assistant/
 │   │       │       │   ├── calendar/
 │   │       │       │   ├── search/
 │   │       │       │   ├── notifications/
-│   │       │       │   └── admin/
 │   │       │       └── navigation/
 │   │       └── test/
 │   └── gradle/
+├── admin-web/
 ├── deploy/
 │   ├── docker-compose.yml
 │   ├── nginx/
@@ -1144,8 +1151,9 @@ and domain pipeline, retaining provenance to the originating message.
 Support correction and retraction without rewriting immutable originals.
 
 Pending interactions must be idempotent, expire safely, and be bound to
-the initiating user/family and intended action. Android confirmation and action controls
-and Web controls should resolve the same backend interaction.
+the initiating user/family and intended action. Android confirmation and
+action controls resolve the backend interaction. The admin Web UI does
+not resolve member conversations or assistant actions.
 
 ## 8.7. Temporal resolution and context
 
@@ -1437,8 +1445,9 @@ Requirements:
 
 # 12. Native Android Application
 
-Build a native Android application. Do not implement a PWA, web
-frontend, Telegram bot, or iOS client in this version.
+Build a native Android application for members. Do not implement a web
+assistant, PWA, Telegram bot, or iOS client in this version. The separate
+Web UI is for administration only.
 
 ## 12.1. Technology
 
@@ -1479,11 +1488,14 @@ Implement:
 - Family knowledge search.
 - Notification preferences and notification history.
 - User profile and privacy controls.
-- Administrator area: pending enrollment requests, code entry and
-  approval, member management, device management, and integration status.
 
-The administrator area is protected by administrator authentication
-and server-side role checks. Hiding UI elements is not authorization.
+After enrollment, open the Assistant chat directly. Keep the text
+composer, send control and a labeled audio-recording button on this
+screen. Recording shows a timer, stop and cancel; after stopping, the
+member can preview and send the recording. Keep responses, clarifications,
+confirmations and errors inline. Put all other member sections in a
+hamburger menu; do not add a home dashboard or bottom navigation.
+Android has no administrator login, navigation entry or screens.
 
 ## 12.3. Enrollment UX
 
@@ -1502,10 +1514,13 @@ and server-side role checks. Hiding UI elements is not authorization.
 A user should be able to cancel a pending request and start again after
 expiration.
 
-## 12.4. Administrator UX
+## 12.4. Administrator Web UX
 
-Provide an administrator login screen and a protected admin section.
-The admin can enter a code in the exact `NNNN-NNNN-NNNN` format, review
+Provide a dedicated Web login and protected admin section. Successful
+login opens **Device Enrollment** with code entry and pending requests,
+not the assistant. The sidebar includes Device Enrollment, Members,
+Devices and Sessions, Integrations, and Audit Log. The admin can enter
+a code in the exact `NNNN-NNNN-NNNN` format, review
 the matching request, and choose one of:
 
 - Approve as a new family member.
@@ -1519,6 +1534,9 @@ Require an explicit final confirmation before approval or rejection.
 The administrator can also disable/enable users, rename users, inspect
 their registered devices, and revoke individual devices or all sessions
 for a user.
+
+Enforce administrator authorization on the server. Neither the Web UI
+nor its APIs grant access to members' private conversations or records.
 
 ## 12.5. Android platform behavior
 
@@ -1829,8 +1847,12 @@ Approved device authentication:
 - The app must handle token expiry, refresh failure, revoked devices, and
   offline state safely.
 
-The administrator uses a dedicated username/password login. Ordinary
-members never use that login and cannot self-register or reset a password.
+The administrator uses a dedicated username/password login in the Web UI,
+with a separate same-origin browser session, secure HttpOnly cookies
+and CSRF protection for mutations. Administrator sessions cannot access
+member assistant APIs, and member device sessions cannot access admin
+APIs. Ordinary members never use the administrator login and cannot
+self-register or reset a password.
 
 
 ## 16.1.1. Enrollment and administrator security invariants
@@ -2120,10 +2142,18 @@ Avoid logging secrets or unnecessary personal content.
 ### Android application tests
 
 -   Critical page rendering.
--   Authentication flows.
+-   Member enrollment and session flows; direct launch into the
+    assistant and hamburger navigation without an admin destination.
 -   Form validation.
 -   Main CRUD workflows.
 -   Error and loading states.
+
+### Administrator Web UI tests
+
+-   Successful administrator login opens Device Enrollment.
+-   Code review, create-member, attach-device, rejection and revocation.
+-   Member credentials cannot use the admin UI or its API; administrator
+    credentials cannot use member endpoints or reveal private records.
 
 ### AI evaluation tests
 
@@ -2374,6 +2404,8 @@ The project is complete only when:
 -   Shopping, trips, recipes, movies, calendar, and reminders modules
     are implemented.
 -   Inbox and Web management interfaces work.
+-   Android opens the assistant directly; the Web UI opens Device
+    Enrollment after administrator sign-in.
 -   Hybrid search works.
 -   Search results reference original captures.
 -   Family visibility is the default and explicit private visibility is enforced.
@@ -2397,7 +2429,7 @@ endpoint exists. Its principal user workflow must be implemented.
 Deliver:
 
 1.  Backend source code.
-2.  Native Android application source code.
+2.  Native Android application and admin-only Web UI source code.
 3.  Database migrations.
 4.  AI orchestration.
 6.  All domain modules.
@@ -2439,9 +2471,9 @@ confirmed.
 
 # 22. Final Product Direction
 
-Miveralta Assistant is a unified family knowledge and action platform
-with a native Android application as its only user-facing client in
-version 1.3.
+Miveralta Assistant is a unified family knowledge and action platform.
+In version 1.3, members use a native Android assistant and administrators
+use a dedicated Web UI.
 
 It must have:
 
@@ -2454,10 +2486,11 @@ It must have:
 - Multiple external integrations.
 - One native Android conversational interface.
 
-The Android application is the primary experience for conversation,
-voice and text capture, search, domain workflows, notifications, and
-administration. Do not implement a PWA, web frontend, Telegram bot, or
-iOS application in this version.
+The Android application serves conversation, voice and text capture,
+search, domain workflows and notifications. The admin Web UI serves
+enrollment, member/device management, integrations and audit. Do not
+implement a web assistant, PWA, Telegram bot, or iOS application in this
+version.
 
 AI is the interpretation and reasoning layer.
 
