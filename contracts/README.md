@@ -86,6 +86,28 @@ Enrollment and session semantics (MIV-04):
 - `Capture.original` is immutable: `PATCH /captures/{id}` accepts only `visibility`. Corrections
   create new interpretations or records. Deletion follows the retention policy.
 
+### Backend retrieval boundary
+
+Member content routes derive `MemberContent` from an authenticated Android session. Missing or
+invalid credentials, administrator cookies, and revoked devices cannot enter those routes. Where
+records are stored, apply `ContentAccess.visible()` to the SQL query before reading payloads or
+paginating; use `owned()` where the operation requires owner control. Pass the actual owner column
+when one exists (`NULL` denies private access). Pass the creator column only for domains that
+explicitly define the creator as the owner and have no separate owner field. Use `record_or_404()`
+on the result of a scoped single-record lookup.
+
+- **Jobs, assistant context and actions:** derive scope from the server-stored initiating member and
+  family, never from model output or client-supplied actor fields. Queries recheck current active
+  membership. Reauthorize action targets and apply action-specific permissions at execution.
+- **Attachments and deep links:** authorize the record that controls access before opening a file,
+  exposing a preview, or resolving a deep link. A file key, link, or record ID grants no access.
+- **Search, citations and provider projections:** authorize both the containing record and every
+  referenced target; omit inaccessible references and derived fields. A local projection does not
+  grant provider access or override the source's current permissions.
+
+The shared policy is available now; actual content reads, workers and projections must wire it in
+when their storage and handlers are implemented.
+
 ## Asynchronous state and recovery
 
 Lifecycle of a capture:

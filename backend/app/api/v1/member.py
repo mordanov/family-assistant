@@ -3,11 +3,18 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, status
-from fastapi.security import HTTPAuthorizationCredentials
+from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile, status
 from sqlalchemy import select
 
-from app.api.v1.deps import AppSettings, DbSession, Member, PollToken, client_ip, rate_limit
+from app.api.v1.deps import (
+    AppSettings,
+    DbSession,
+    Member,
+    MemberContent,
+    PollToken,
+    client_ip,
+    rate_limit,
+)
 from app.api.v1.schemas.assistant import (
     ActionRecord,
     ActionStatus,
@@ -42,15 +49,11 @@ from app.api.v1.security import (
     Cursor,
     IdempotencyKey,
     Limit,
-    device_bearer,
     not_implemented,
 )
 from app.domains.identity import enrollment, models, sessions
 
 router = APIRouter(prefix="/api/v1", responses=ERROR_RESPONSES)
-
-Device = Annotated[HTTPAuthorizationCredentials | None, Depends(device_bearer)]
-
 
 # --- Enrollment and device sessions ---------------------------------------------------------
 
@@ -202,7 +205,7 @@ async def get_family_settings(member: Member) -> FamilySettings:
     response_model=Attachment,
 )
 async def upload_attachment(
-    device: Device,
+    access: MemberContent,
     idempotency_key: IdempotencyKey,
     kind: Annotated[AttachmentKind, Form()],
     file: Annotated[UploadFile, File()],
@@ -216,13 +219,13 @@ async def upload_attachment(
     response_class=Response,
     responses={200: {"content": {"application/octet-stream": {}}}},
 )
-async def get_attachment_content(attachment_id: UUID, device: Device) -> Response:
+async def get_attachment_content(attachment_id: UUID, access: MemberContent) -> Response:
     not_implemented()
 
 
 @router.get("/captures", tags=["captures"], response_model=Page[Capture])
 async def list_captures(
-    device: Device,
+    access: MemberContent,
     cursor: Cursor = None,
     limit: Limit = 50,
     capture_status: Annotated[CaptureStatus | None, Query(alias="status")] = None,
@@ -238,24 +241,24 @@ async def list_captures(
     responses={200: {"model": Capture, "description": "Replay of an earlier Idempotency-Key."}},
 )
 async def create_capture(
-    body: CaptureCreate, device: Device, idempotency_key: IdempotencyKey
+    body: CaptureCreate, access: MemberContent, idempotency_key: IdempotencyKey
 ) -> Capture:
     not_implemented()
 
 
 @router.get("/captures/{capture_id}", tags=["captures"], response_model=Capture)
-async def get_capture(capture_id: UUID, device: Device) -> Capture:
+async def get_capture(capture_id: UUID, access: MemberContent) -> Capture:
     not_implemented()
 
 
 @router.patch("/captures/{capture_id}", tags=["captures"], response_model=Capture)
-async def update_capture(capture_id: UUID, body: CapturePatch, device: Device) -> Capture:
+async def update_capture(capture_id: UUID, body: CapturePatch, access: MemberContent) -> Capture:
     not_implemented()
 
 
 @router.post("/captures/{capture_id}/retry", tags=["captures"], response_model=Capture)
 async def retry_capture(
-    capture_id: UUID, device: Device, idempotency_key: IdempotencyKey
+    capture_id: UUID, access: MemberContent, idempotency_key: IdempotencyKey
 ) -> Capture:
     not_implemented()
 
@@ -264,7 +267,7 @@ async def retry_capture(
 
 
 @router.get("/conversations/current", tags=["conversation"], response_model=Conversation)
-async def get_current_conversation(device: Device) -> Conversation:
+async def get_current_conversation(access: MemberContent) -> Conversation:
     not_implemented()
 
 
@@ -275,7 +278,7 @@ async def get_current_conversation(device: Device) -> Conversation:
 )
 async def list_messages(
     conversation_id: UUID,
-    device: Device,
+    access: MemberContent,
     cursor: Annotated[str | None, Query(description="Older page (newest first).")] = None,
     after_seq: Annotated[
         int | None, Query(ge=0, description="Catch up: messages with seq > after_seq, ascending.")
@@ -287,7 +290,7 @@ async def list_messages(
 
 @router.get("/interactions", tags=["conversation"], response_model=Page[Interaction])
 async def list_interactions(
-    device: Device,
+    access: MemberContent,
     interaction_status: Annotated[InteractionStatus | None, Query(alias="status")] = None,
     cursor: Cursor = None,
     limit: Limit = 50,
@@ -296,7 +299,7 @@ async def list_interactions(
 
 
 @router.get("/interactions/{interaction_id}", tags=["conversation"], response_model=Interaction)
-async def get_interaction(interaction_id: UUID, device: Device) -> Interaction:
+async def get_interaction(interaction_id: UUID, access: MemberContent) -> Interaction:
     not_implemented()
 
 
@@ -306,7 +309,7 @@ async def get_interaction(interaction_id: UUID, device: Device) -> Interaction:
 async def resolve_interaction(
     interaction_id: UUID,
     body: ResolveRequest,
-    device: Device,
+    access: MemberContent,
     idempotency_key: IdempotencyKey,
 ) -> Interaction:
     not_implemented()
@@ -314,7 +317,7 @@ async def resolve_interaction(
 
 @router.get("/actions", tags=["actions"], response_model=Page[ActionRecord])
 async def list_actions(
-    device: Device,
+    access: MemberContent,
     action_status: Annotated[ActionStatus | None, Query(alias="status")] = None,
     cursor: Cursor = None,
     limit: Limit = 50,
@@ -323,5 +326,5 @@ async def list_actions(
 
 
 @router.get("/integrations", tags=["integrations"], response_model=list[IntegrationStatus])
-async def list_integrations(device: Device) -> list[IntegrationStatus]:
+async def list_integrations(access: MemberContent) -> list[IntegrationStatus]:
     not_implemented()

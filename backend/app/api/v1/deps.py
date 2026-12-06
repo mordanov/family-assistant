@@ -15,6 +15,7 @@ from app.core.config import Settings
 from app.core.errors import ApiError, ErrorCode
 from app.core.ratelimit import RateLimiter
 from app.domains.identity import admin_auth, sessions
+from app.domains.identity.content_access import ContentAccess
 
 
 async def db_session(request: Request) -> AsyncIterator[AsyncSession]:
@@ -75,6 +76,13 @@ async def require_admin_mutation(
 
 
 Member = Annotated[sessions.DevicePrincipal, Depends(require_device)]
+
+
+def content_access(principal: Member) -> ContentAccess:
+    return ContentAccess(family_id=principal.family.id, member_id=principal.user.id)
+
+
+MemberContent = Annotated[ContentAccess, Depends(content_access)]
 PollToken = Annotated[str, Depends(poll_token)]
 Admin = Annotated[admin_auth.AdminPrincipal, Depends(require_admin)]
 AdminMutation = Annotated[admin_auth.AdminPrincipal, Depends(require_admin_mutation)]
