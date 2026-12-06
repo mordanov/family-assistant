@@ -4,6 +4,8 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
 from sqlalchemy import select
 
 from app.api.v1.deps import (
@@ -13,6 +15,8 @@ from app.api.v1.deps import (
     MemberContent,
     PollToken,
     client_ip,
+    decode_cursor,
+    encode_cursor,
     rate_limit,
 )
 from app.api.v1.schemas.assistant import (
@@ -51,6 +55,9 @@ from app.api.v1.security import (
     Limit,
     not_implemented,
 )
+from app.core.errors import ApiError, ErrorCode
+from app.domains.capture import attachments
+from app.domains.capture import service as captures
 from app.domains.identity import enrollment, models, sessions
 
 router = APIRouter(prefix="/api/v1", responses=ERROR_RESPONSES)
@@ -206,11 +213,22 @@ async def get_family_settings(member: Member) -> FamilySettings:
 )
 async def upload_attachment(
     access: MemberContent,
+    db: DbSession,
+    settings: AppSettings,
     idempotency_key: IdempotencyKey,
     kind: Annotated[AttachmentKind, Form()],
     file: Annotated[UploadFile, File()],
 ) -> Attachment:
-    not_implemented()
+    row = await attachments.upload(
+        db,
+        access,
+        settings.attachment_dir,
+        settings.attachment_max_bytes,
+        idempotency_key,
+        kind,
+        file,
+    )
+    return attachments.attachment_view(row)
 
 
 @router.get(
@@ -219,18 +237,35 @@ async def upload_attachment(
     response_class=Response,
     responses={200: {"content": {"application/octet-stream": {}}}},
 )
-async def get_attachment_content(attachment_id: UUID, access: MemberContent) -> Response:
-    not_implemented()
+async def get_attachment_content(
+    attachment_id: UUID, access: MemberContent, db: DbSession, settings: AppSettings
+) -> Response:
+    row = await captures.attachment_for_read(db, access, attachment_id)
+    path = attachments.attachment_path(settings.attachment_dir, row.id)
+    if not await run_in_threadpool(path.is_file):
+        raise ApiError(404, ErrorCode.NOT_FOUND, "Not found")
+    return FileResponse(
+        path,
+        media_type="application/octet-stream",
+        filename=str(row.id),
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.get("/captures", tags=["captures"], response_model=Page[Capture])
 async def list_captures(
     access: MemberContent,
+    db: DbSession,
     cursor: Cursor = None,
     limit: Limit = 50,
     capture_status: Annotated[CaptureStatus | None, Query(alias="status")] = None,
 ) -> Page[Capture]:
-    not_implemented()
+    rows = await captures.page(db, access, decode_cursor(cursor), limit, capture_status)
+    page = rows[:limit]
+    return Page(
+        items=await captures.views(db, access, page),
+        next_cursor=encode_cursor(page[-1].id) if len(rows) > limit else None,
+    )
 
 
 @router.post(
@@ -241,34 +276,50 @@ async def list_captures(
     responses={200: {"model": Capture, "description": "Replay of an earlier Idempotency-Key."}},
 )
 async def create_capture(
-    body: CaptureCreate, access: MemberContent, idempotency_key: IdempotencyKey
+    body: CaptureCreate,
+    access: MemberContent,
+    idempotency_key: IdempotencyKey,
+    db: DbSession,
+    response: Response,
 ) -> Capture:
-    not_implemented()
+    capture, replay = await captures.create(db, access, idempotency_key, body)
+    await db.commit()
+    if replay:
+        response.status_code = status.HTTP_200_OK
+    return capture
 
 
 @router.get("/captures/{capture_id}", tags=["captures"], response_model=Capture)
-async def get_capture(capture_id: UUID, access: MemberContent) -> Capture:
-    not_implemented()
+async def get_capture(capture_id: UUID, access: MemberContent, db: DbSession) -> Capture:
+    return await captures.view(db, access, await captures.get(db, access, capture_id))
 
 
 @router.patch("/captures/{capture_id}", tags=["captures"], response_model=Capture)
-async def update_capture(capture_id: UUID, body: CapturePatch, access: MemberContent) -> Capture:
-    not_implemented()
+async def update_capture(
+    capture_id: UUID, body: CapturePatch, access: MemberContent, db: DbSession
+) -> Capture:
+    capture = await captures.set_visibility(db, access, capture_id, body.visibility)
+    await db.commit()
+    return capture
 
 
 @router.post("/captures/{capture_id}/retry", tags=["captures"], response_model=Capture)
 async def retry_capture(
-    capture_id: UUID, access: MemberContent, idempotency_key: IdempotencyKey
+    capture_id: UUID, access: MemberContent, idempotency_key: IdempotencyKey, db: DbSession
 ) -> Capture:
-    not_implemented()
+    capture = await captures.reprocess(db, access, capture_id, idempotency_key)
+    await db.commit()
+    return capture
 
 
 # --- Conversation, interactions and actions --------------------------------------------------
 
 
 @router.get("/conversations/current", tags=["conversation"], response_model=Conversation)
-async def get_current_conversation(access: MemberContent) -> Conversation:
-    not_implemented()
+async def get_current_conversation(access: MemberContent, db: DbSession) -> Conversation:
+    result = captures.conversation_view(await captures.current_conversation(db, access))
+    await db.commit()
+    return result
 
 
 @router.get(

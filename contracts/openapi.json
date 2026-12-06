@@ -548,9 +548,17 @@
             "type": "string"
           },
           "conversation_id": {
-            "format": "uuid",
-            "title": "Conversation Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only returned to the conversation owner.",
+            "title": "Conversation Id"
           },
           "created_at": {
             "format": "date-time",
@@ -694,6 +702,7 @@
             "anyOf": [
               {
                 "format": "uri",
+                "maxLength": 2083,
                 "minLength": 1,
                 "type": "string"
               },
@@ -753,6 +762,7 @@
             "anyOf": [
               {
                 "format": "uri",
+                "maxLength": 2083,
                 "minLength": 1,
                 "type": "string"
               },

@@ -1,5 +1,6 @@
 # Append under `services:` in web-folders/docker-compose.yaml, add `assistant-db-data:`
-# under `volumes:`, and append ASSISTANT_PRIMARY_DOMAIN / ASSISTANT_SERVER_NAMES to
+# and `assistant-attachments:` under `volumes:`, and append ASSISTANT_PRIMARY_DOMAIN /
+# ASSISTANT_SERVER_NAMES to
 # nginx.environment. Assistant uses its own pgvector instance: the shared
 # postgis/postgis:16-3.4 server has no `vector` extension and must not be rebuilt for it.
   assistant-db:
@@ -32,6 +33,7 @@
       MIVERALTA_ADMIN_USERNAME: ${ASSISTANT_ADMIN_USERNAME:-admin}
       # Used once, when no administrator exists yet; never overwrites an existing password.
       MIVERALTA_ADMIN_BOOTSTRAP_PASSWORD: ${ASSISTANT_ADMIN_BOOTSTRAP_PASSWORD:-}
+      MIVERALTA_ATTACHMENT_DIR: /app/data/attachments
     depends_on:
       assistant-db:
         condition: service_healthy
@@ -41,6 +43,30 @@
     restart: unless-stopped
     environment: *assistant-env
     mem_limit: 256m
-    depends_on:
+    volumes:
+      - assistant-attachments:/app/data/attachments
+    depends_on: &assistant-migrated
       assistant-migrate:
         condition: service_completed_successfully
+
+  assistant-worker:
+    image: ${ASSISTANT_IMAGE:?set ASSISTANT_IMAGE to an immutable digest}
+    restart: unless-stopped
+    environment: *assistant-env
+    command: ["python", "-m", "scripts.capture_jobs", "worker"]
+    depends_on: *assistant-migrated
+    mem_limit: 192m
+    healthcheck: &assistant-job-health
+      test: ["CMD", "python", "-m", "scripts.capture_jobs", "health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  assistant-scheduler:
+    image: ${ASSISTANT_IMAGE:?set ASSISTANT_IMAGE to an immutable digest}
+    restart: unless-stopped
+    environment: *assistant-env
+    command: ["python", "-m", "scripts.capture_jobs", "scheduler"]
+    depends_on: *assistant-migrated
+    mem_limit: 128m
+    healthcheck: *assistant-job-health

@@ -2,7 +2,7 @@ from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     family_timezone: str = "Europe/Madrid"
     # Built admin Web UI (admin-web/dist); served at /admin when set.
     admin_static_dir: Path | None = None
+    attachment_dir: Path = Path("data/attachments")
+    attachment_max_bytes: int = Field(default=25 * 1024 * 1024, ge=1, le=100 * 1024 * 1024)
 
     enrollment_ttl_seconds: int = 600
     enrollment_poll_interval_seconds: int = 3

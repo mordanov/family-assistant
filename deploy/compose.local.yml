@@ -1,4 +1,4 @@
-# Local development stack: isolated pgvector PostgreSQL plus the API.
+# Local development stack: isolated pgvector PostgreSQL, API and capture jobs.
 # Usage: docker compose -f deploy/compose.local.yml up -d --build
 name: miveralta-local
 
@@ -31,6 +31,7 @@ services:
       MIVERALTA_PROBE_TOKEN: ${MIVERALTA_PROBE_TOKEN:-local-probe-token}
       MIVERALTA_ADMIN_USERNAME: admin
       MIVERALTA_ADMIN_BOOTSTRAP_PASSWORD: ${MIVERALTA_ADMIN_BOOTSTRAP_PASSWORD:-local-admin-password}
+      MIVERALTA_ATTACHMENT_DIR: /app/data/attachments
     depends_on:
       db:
         condition: service_healthy
@@ -40,9 +41,30 @@ services:
     environment: *api-env
     ports:
       - "127.0.0.1:8000:8000"
-    depends_on:
+    volumes:
+      - attachments:/app/data/attachments
+    depends_on: &migrated
       migrate:
         condition: service_completed_successfully
 
+  worker:
+    build: *api-build
+    environment: *api-env
+    command: ["python", "-m", "scripts.capture_jobs", "worker"]
+    depends_on: *migrated
+    healthcheck: &job-health
+      test: ["CMD", "python", "-m", "scripts.capture_jobs", "health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  scheduler:
+    build: *api-build
+    environment: *api-env
+    command: ["python", "-m", "scripts.capture_jobs", "scheduler"]
+    depends_on: *migrated
+    healthcheck: *job-health
+
 volumes:
   db-data:
+  attachments:

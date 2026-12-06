@@ -123,20 +123,22 @@ async def enrolled_device(
 
 
 @pytest.mark.parametrize(
-    "path",
+    ("path", "authenticated_status"),
     [
-        "/captures",
-        "/captures/{id}",
-        "/attachments/{id}/content",
-        "/conversations/current",
-        "/conversations/{id}/messages",
-        "/interactions",
-        "/interactions/{id}",
-        "/actions",
-        "/integrations",
+        ("/captures", 200),
+        ("/captures/{id}", 404),
+        ("/attachments/{id}/content", 404),
+        ("/conversations/current", 200),
+        ("/conversations/{id}/messages", 501),
+        ("/interactions", 501),
+        ("/interactions/{id}", 501),
+        ("/actions", 501),
+        ("/integrations", 501),
     ],
 )
-async def test_content_routes_require_active_member_session(env: Env, path: str) -> None:
+async def test_content_routes_require_active_member_session(
+    env: Env, path: str, authenticated_status: int
+) -> None:
     url = API + path.format(id=uuid.uuid4())
     admin_cookie = {"Cookie": f"miveralta_admin={env.admin.cookies['miveralta_admin']}"}
     for headers in ({}, bearer("invalid-token"), admin_cookie):
@@ -147,8 +149,9 @@ async def test_content_routes_require_active_member_session(env: Env, path: str)
     member = await enrolled_device(env)
     headers = bearer(member["access_token"])
     response = await env.member.get(url, headers=headers)
-    assert response.status_code == 501
-    assert response.json()["error"]["code"] == "not_implemented"
+    assert response.status_code == authenticated_status
+    if authenticated_status == 501:
+        assert response.json()["error"]["code"] == "not_implemented"
 
     assert (await env.member.post(f"{API}/auth/logout", headers=headers)).status_code == 204
     revoked = await env.member.get(url, headers=headers)
