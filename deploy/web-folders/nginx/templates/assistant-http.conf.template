@@ -1,4 +1,4 @@
-# Used only until the certificate exists; the API itself is never served over plain HTTP.
+# Served until the certificate exists (also used by deploy health checks over HTTP).
 server {
     listen 80;
     listen [::]:80;
@@ -9,6 +9,9 @@ server {
     }
 
     location / {
-        return 503;
+        set $assistant_api http://assistant-api:8000;
+        proxy_pass $assistant_api;
+        include /etc/nginx/snippets/proxy-common.conf;
+        proxy_read_timeout 60s;
     }
 }
