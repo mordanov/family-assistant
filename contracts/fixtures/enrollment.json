@@ -1,0 +1,58 @@
+{
+  "flow": "enrollment",
+  "side": "member",
+  "steps": [
+    {
+      "name": "Android requests a challenge",
+      "model": "EnrollmentCreateRequest",
+      "json": {
+        "display_name": "Маша",
+        "device": {"name": "Pixel 8", "platform": "android", "os_version": "14", "app_version": "0.2.0"}
+      }
+    },
+    {
+      "name": "Backend returns code and opaque polling token",
+      "model": "EnrollmentChallenge",
+      "json": {
+        "request_id": "0193a1b2-0000-7000-8000-000000000004",
+        "code": "4821-7390-1564",
+        "polling_token": "ept_3q2Vh9Xk0aB7fLmN4pQrS8tUvW1xYz",
+        "expires_at": "2026-12-06T18:10:00Z",
+        "poll_interval_seconds": 3
+      }
+    },
+    {
+      "name": "Polling while pending",
+      "model": "EnrollmentStatusResponse",
+      "json": {"status": "pending", "expires_at": "2026-12-06T18:10:00Z", "poll_interval_seconds": 3, "session": null}
+    },
+    {
+      "name": "Approved: session delivered once",
+      "model": "EnrollmentStatusResponse",
+      "json": {
+        "status": "approved",
+        "expires_at": "2026-12-06T18:10:00Z",
+        "session": {
+          "token_type": "Bearer",
+          "access_token": "at_Yt5bH2nQ8wE",
+          "access_expires_at": "2026-12-06T18:15:00Z",
+          "refresh_token": "rt_9sKd03LmZpQ",
+          "refresh_expires_at": "2027-03-06T18:00:00Z",
+          "me": {
+            "user": {"id": "0193a1b2-0000-7000-8000-000000000002", "display_name": "Маша"},
+            "family": {"id": "0193a1b2-0000-7000-8000-000000000001", "name": "Miveralta", "timezone": "Europe/Madrid"},
+            "device": {"id": "0193a1b2-0000-7000-8000-000000000003", "name": "Pixel 8"}
+          }
+        }
+      }
+    },
+    {"name": "Rejected", "model": "EnrollmentStatusResponse", "json": {"status": "rejected", "expires_at": "2026-12-06T18:10:00Z"}},
+    {"name": "Expired", "model": "EnrollmentStatusResponse", "json": {"status": "expired", "expires_at": "2026-12-06T18:10:00Z"}},
+    {"name": "Cancelled", "model": "EnrollmentStatusResponse", "json": {"status": "cancelled", "expires_at": "2026-12-06T18:10:00Z"}},
+    {
+      "name": "Spent or invalid polling token",
+      "model": "ErrorEnvelope",
+      "json": {"error": {"code": "unauthorized", "message": "Invalid credential", "request_id": "req-1"}}
+    }
+  ]
+}

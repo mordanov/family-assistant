@@ -1330,6 +1330,18 @@ files = [
 cli = ["click (>=5.0)"]
 
 [[package]]
+name = "python-multipart"
+version = "0.0.34"
+description = "A streaming multipart parser for Python"
+optional = false
+python-versions = ">=3.11"
+groups = ["main"]
+files = [
+    {file = "python_multipart-0.0.34-py3-none-any.whl", hash = "sha256:ebacd224bd686eee2f9aa1066a657affe07435a185834e05e5235e2e59173e91"},
+    {file = "python_multipart-0.0.34.tar.gz", hash = "sha256:b998ae90ca6e1e363261ce2e0e230281b8af53867b757970abd69ee9edcd843a"},
+]
+
+[[package]]
 name = "pyyaml"
 version = "6.0.4"
 description = "YAML parser and emitter for Python"
@@ -1916,4 +1928,4 @@ files = [
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.13,<3.14"
-content-hash = "45014465e0d427569bd6ec6873025ecb31f2ee96f814760b63dd481f0a6c86fc"
+content-hash = "406849b907c5a3efca658d03dbd36b6346c5617f07c027017257e402871b5669"

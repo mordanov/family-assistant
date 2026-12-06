@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api import health
-from app.api.v1 import probe
+from app.api.v1 import admin, member, probe
 from app.core.config import Settings, get_settings
 from app.core.errors import install_error_handlers
 from app.core.logging import configure_logging, request_context_middleware
@@ -27,6 +27,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.middleware("http")(request_context_middleware)
     install_error_handlers(app)
     app.include_router(health.router)
+    app.include_router(member.router)
+    app.include_router(admin.router)
     if settings.probe_enabled:
         app.include_router(probe.router)
     return app

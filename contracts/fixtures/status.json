@@ -1,0 +1,71 @@
+{
+  "flow": "status-recovery",
+  "side": "member",
+  "steps": [
+    {
+      "name": "After restart: replaying the same Idempotency-Key returns the existing capture",
+      "model": "Capture",
+      "json": {
+        "id": "0193a1b2-0000-7000-8000-000000000020",
+        "conversation_id": "0193a1b2-0000-7000-8000-000000000010",
+        "source": "chat_text",
+        "original": {"text": "Добавь полотенца в список покупок", "url": null, "attachments": []},
+        "transcript": null,
+        "status": "processed",
+        "visibility": "family",
+        "failure": null,
+        "client_created_at": "2026-12-06T17:00:00Z",
+        "created_at": "2026-12-06T17:00:01Z",
+        "updated_at": "2026-12-06T17:00:05Z"
+      }
+    },
+    {
+      "name": "Catch up with after_seq=42 (ascending)",
+      "model": "Page<Message>",
+      "json": {
+        "next_cursor": null,
+        "items": [{
+          "id": "0193a1b2-0000-7000-8000-000000000043",
+          "conversation_id": "0193a1b2-0000-7000-8000-000000000010",
+          "seq": 43,
+          "role": "assistant",
+          "created_at": "2026-12-06T17:00:05Z",
+          "text": "Добавил полотенца.",
+          "capture_id": "0193a1b2-0000-7000-8000-000000000020",
+          "results": [],
+          "interaction": null
+        }]
+      }
+    },
+    {
+      "name": "Resume pending interactions",
+      "model": "Page<Interaction>",
+      "json": {
+        "next_cursor": null,
+        "items": [{
+          "id": "0193a1b2-0000-7000-8000-000000000051",
+          "conversation_id": "0193a1b2-0000-7000-8000-000000000010",
+          "type": "clarification",
+          "status": "pending",
+          "prompt": "Когда напомнить про оплату садика?",
+          "created_at": "2026-12-06T17:06:00Z",
+          "expires_at": "2026-12-07T17:06:00Z"
+        }]
+      }
+    },
+    {
+      "name": "Capture history filtered by status=needs_review",
+      "model": "Page<Capture>",
+      "json": {"next_cursor": null, "items": []}
+    },
+    {
+      "name": "Integration status without secrets",
+      "model": "List<IntegrationStatus>",
+      "json": [
+        {"provider": "google", "scope": "user", "status": "connected", "account_label": "masha@example.com", "connected_at": "2026-12-01T10:00:00Z"},
+        {"provider": "movies", "scope": "family", "status": "not_configured"},
+        {"provider": "kitchen", "scope": "family", "status": "error", "account_label": null, "connected_at": null}
+      ]
+    }
+  ]
+}

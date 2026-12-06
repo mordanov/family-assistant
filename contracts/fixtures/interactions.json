@@ -1,0 +1,136 @@
+{
+  "flow": "interactions",
+  "side": "member",
+  "steps": [
+    {
+      "name": "Clarification asked inline",
+      "model": "Message",
+      "json": {
+        "id": "0193a1b2-0000-7000-8000-000000000047",
+        "conversation_id": "0193a1b2-0000-7000-8000-000000000010",
+        "seq": 47,
+        "role": "assistant",
+        "created_at": "2026-12-06T17:06:00Z",
+        "text": "Когда напомнить?",
+        "capture_id": "0193a1b2-0000-7000-8000-000000000025",
+        "results": [],
+        "interaction": {
+          "id": "0193a1b2-0000-7000-8000-000000000051",
+          "conversation_id": "0193a1b2-0000-7000-8000-000000000010",
+          "type": "clarification",
+          "status": "pending",
+          "prompt": "Когда напомнить про оплату садика?",
+          "created_at": "2026-12-06T17:06:00Z",
+          "expires_at": "2026-12-07T17:06:00Z"
+        }
+      }
+    },
+    {"name": "Free-text answer", "model": "ResolveRequest", "json": {"type": "answer", "text": "в пятницу в 9 утра"}},
+    {
+      "name": "Choice between ambiguous referents",
+      "model": "Interaction",
+      "json": {
+        "id": "0193a1b2-0000-7000-8000-000000000052",
+        "conversation_id": "0193a1b2-0000-7000-8000-000000000010",
+        "type": "choice",
+        "status": "pending",
+        "prompt": "Какую Машу назначить?",
+        "options": [
+          {"id": "0193a1b2-0000-7000-8000-000000000002", "label": "Маша", "description": "Pixel 8"},
+          {"id": "0193a1b2-0000-7000-8000-000000000005", "label": "Маша", "description": "Galaxy Tab"}
+        ],
+        "proposed_action": null,
+        "resolution": null,
+        "created_at": "2026-12-06T17:07:00Z",
+        "expires_at": "2026-12-07T17:07:00Z"
+      }
+    },
+    {"name": "Pick an option", "model": "ResolveRequest", "json": {"type": "choose", "option_id": "0193a1b2-0000-7000-8000-000000000005"}},
+    {
+      "name": "Confirmation of an exact calendar change",
+      "model": "Interaction",
+      "json": {
+        "id": "0193a1b2-0000-7000-8000-000000000053",
+        "conversation_id": "0193a1b2-0000-7000-8000-000000000010",
+        "type": "confirmation",
+        "status": "pending",
+        "prompt": "Перенести событие?",
+        "options": [],
+        "proposed_action": {
+          "intent": "calendar.reschedule",
+          "summary": "Перенести «Стоматолог» на пт 12 дек, 10:00–11:00 (Europe/Madrid) в календаре «Семья»",
+          "details": [
+            {"label": "Провайдер", "value": "Google"},
+            {"label": "Календарь", "value": "Семья"},
+            {"label": "Было", "value": "чт 11 дек, 10:00–11:00"},
+            {"label": "Станет", "value": "пт 12 дек, 10:00–11:00"}
+          ],
+          "action_digest": "sha256:5e8f0c1d"
+        },
+        "resolution": null,
+        "created_at": "2026-12-06T17:08:00Z",
+        "expires_at": "2026-12-06T17:38:00Z"
+      }
+    },
+    {"name": "Confirm the exact action", "model": "ResolveRequest", "json": {"type": "confirm", "action_digest": "sha256:5e8f0c1d"}},
+    {"name": "Or reject it", "model": "ResolveRequest", "json": {"type": "reject"}},
+    {
+      "name": "Action changed after it was shown",
+      "model": "ErrorEnvelope",
+      "json": {"error": {"code": "interaction_stale", "message": "The proposed action changed", "request_id": "req-4"}}
+    },
+    {
+      "name": "Resolved confirmation",
+      "model": "Interaction",
+      "json": {
+        "id": "0193a1b2-0000-7000-8000-000000000053",
+        "conversation_id": "0193a1b2-0000-7000-8000-000000000010",
+        "type": "confirmation",
+        "status": "resolved",
+        "prompt": "Перенести событие?",
+        "proposed_action": {
+          "intent": "calendar.reschedule",
+          "summary": "Перенести «Стоматолог» на пт 12 дек, 10:00–11:00 (Europe/Madrid) в календаре «Семья»",
+          "details": [],
+          "action_digest": "sha256:5e8f0c1d"
+        },
+        "resolution": {"type": "confirmed", "option_id": null, "resolved_at": "2026-12-06T17:09:00Z"},
+        "created_at": "2026-12-06T17:08:00Z",
+        "expires_at": "2026-12-06T17:38:00Z"
+      }
+    },
+    {
+      "name": "Second resolve with a new key",
+      "model": "ErrorEnvelope",
+      "json": {"error": {"code": "interaction_already_resolved", "message": "Already resolved", "request_id": "req-5"}}
+    },
+    {
+      "name": "Expired before the member answered",
+      "model": "ErrorEnvelope",
+      "json": {"error": {"code": "interaction_expired", "message": "Interaction expired", "request_id": "req-6"}}
+    },
+    {
+      "name": "Action history",
+      "model": "Page<ActionRecord>",
+      "json": {
+        "next_cursor": null,
+        "items": [{
+          "id": "0193a1b2-0000-7000-8000-000000000070",
+          "intent": "calendar.reschedule",
+          "summary": "«Стоматолог» перенесён на пт 12 дек, 10:00",
+          "status": "succeeded",
+          "interaction_id": "0193a1b2-0000-7000-8000-000000000053",
+          "result": {
+            "type": "done",
+            "intent": "calendar.reschedule",
+            "summary": "Событие перенесено",
+            "record": {"type": "calendar_event", "id": "0193a1b2-0000-7000-8000-000000000065", "title": "Стоматолог", "url": "https://calendar.google.com/calendar/event?eid=abc"},
+            "undo_available": false
+          },
+          "created_at": "2026-12-06T17:08:00Z",
+          "updated_at": "2026-12-06T17:09:02Z"
+        }]
+      }
+    }
+  ]
+}
