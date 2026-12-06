@@ -6,7 +6,7 @@ plugins {
 
 val releaseStoreFile = providers.environmentVariable("ANDROID_KEYSTORE_FILE")
 val releaseStorePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD")
-val releaseApiBaseUrl = providers.environmentVariable("MIVERALTA_API_BASE_URL")
+val apiBaseUrl = providers.environmentVariable("MIVERALTA_API_BASE_URL")
     .orElse("https://assistant.miveralta.ru/")
 
 android {
@@ -37,10 +37,10 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
-            buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8000/\"")
+            buildConfigField("String", "API_BASE_URL", "\"${apiBaseUrl.get()}\"")
         }
         release {
-            buildConfigField("String", "API_BASE_URL", "\"${releaseApiBaseUrl.get()}\"")
+            buildConfigField("String", "API_BASE_URL", "\"${apiBaseUrl.get()}\"")
         }
     }
 
@@ -71,6 +71,7 @@ dependencies {
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.activity:activity-compose:1.8.2")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.7.0")
