@@ -55,6 +55,12 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 
+    testOptions {
+        unitTests.all {
+            it.systemProperty("contracts.fixtures", rootProject.file("../contracts/fixtures").absolutePath)
+        }
+    }
+
     packaging {
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
     }

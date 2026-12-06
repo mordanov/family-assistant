@@ -1,0 +1,84 @@
+{
+  "flow": "admin",
+  "side": "admin",
+  "steps": [
+    {"name": "Login", "model": "AdminLoginRequest", "json": {"username": "admin", "password": "correct horse battery staple"}},
+    {"name": "Session established", "model": "AdminMe", "json": {"admin_id": "0193a1b2-0000-7000-8000-000000000080", "username": "admin", "csrf_token": "csrf_k2J9"}},
+    {"name": "Enter code", "model": "EnrollmentLookupRequest", "json": {"code": "4821-7390-1564"}},
+    {
+      "name": "Review the matching request",
+      "model": "PendingEnrollment",
+      "json": {
+        "request_id": "0193a1b2-0000-7000-8000-000000000004",
+        "display_name": "Маша",
+        "device": {"name": "Pixel 8", "platform": "android", "os_version": "14", "app_version": "0.2.0"},
+        "created_at": "2026-12-06T18:00:00Z",
+        "expires_at": "2026-12-06T18:10:00Z"
+      }
+    },
+    {
+      "name": "Unknown, expired or used code: one generic answer",
+      "model": "ErrorEnvelope",
+      "json": {"error": {"code": "enrollment_unavailable", "message": "No matching active request", "request_id": "req-7"}}
+    },
+    {
+      "name": "Approve as a new member",
+      "model": "ApproveByCodeRequest",
+      "json": {"code": "4821-7390-1564", "request_id": "0193a1b2-0000-7000-8000-000000000004", "decision": {"type": "create_member", "display_name": "Маша"}}
+    },
+    {
+      "name": "Or attach to an existing member",
+      "model": "ApproveByCodeRequest",
+      "json": {"code": "4821-7390-1564", "request_id": "0193a1b2-0000-7000-8000-000000000004", "decision": {"type": "attach_device", "user_id": "0193a1b2-0000-7000-8000-000000000002"}}
+    },
+    {
+      "name": "Approval result",
+      "model": "ApprovalResult",
+      "json": {
+        "request_id": "0193a1b2-0000-7000-8000-000000000004",
+        "member": {"id": "0193a1b2-0000-7000-8000-000000000002", "display_name": "Маша", "status": "active", "created_at": "2026-12-06T18:02:00Z", "active_device_count": 1},
+        "device": {
+          "id": "0193a1b2-0000-7000-8000-000000000003",
+          "user_id": "0193a1b2-0000-7000-8000-000000000002",
+          "name": "Pixel 8",
+          "platform": "android",
+          "app_version": "0.2.0",
+          "enrolled_at": "2026-12-06T18:02:00Z",
+          "last_seen_at": null,
+          "status": "active"
+        }
+      }
+    },
+    {"name": "Reject", "model": "RejectEnrollmentRequest", "json": {"reason": "Не узнаю устройство"}},
+    {"name": "Rename member", "model": "MemberPatch", "json": {"display_name": "Маша (младшая)"}},
+    {
+      "name": "Audit log page",
+      "model": "Page<AuditEvent>",
+      "json": {
+        "next_cursor": "c_audit_2",
+        "items": [
+          {
+            "id": "0193a1b2-0000-7000-8000-000000000090",
+            "occurred_at": "2026-12-06T18:02:00Z",
+            "actor": {"type": "admin", "id": "0193a1b2-0000-7000-8000-000000000080", "label": "admin"},
+            "action": "enrollment.approved",
+            "target_type": "enrollment_request",
+            "target_id": "0193a1b2-0000-7000-8000-000000000004",
+            "outcome": "success",
+            "metadata": {"decision": "create_member"}
+          },
+          {
+            "id": "0193a1b2-0000-7000-8000-000000000091",
+            "occurred_at": "2026-12-06T18:01:00Z",
+            "actor": {"type": "admin", "id": "0193a1b2-0000-7000-8000-000000000080", "label": "admin"},
+            "action": "enrollment.code_attempt_failed",
+            "target_type": null,
+            "target_id": null,
+            "outcome": "failure",
+            "metadata": {"attempts_in_window": 2}
+          }
+        ]
+      }
+    }
+  ]
+}

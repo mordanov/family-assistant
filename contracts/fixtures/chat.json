@@ -1,0 +1,102 @@
+{
+  "flow": "chat",
+  "side": "member",
+  "steps": [
+    {
+      "name": "Current conversation",
+      "model": "Conversation",
+      "json": {"id": "0193a1b2-0000-7000-8000-000000000010", "started_at": "2026-12-01T09:00:00Z", "last_message_at": "2026-12-06T17:00:05Z", "last_seq": 42}
+    },
+    {
+      "name": "Newest-first history page with every result category",
+      "model": "Page<Message>",
+      "json": {
+        "next_cursor": "c_older_41",
+        "items": [
+          {
+            "id": "0193a1b2-0000-7000-8000-000000000046",
+            "conversation_id": "0193a1b2-0000-7000-8000-000000000010",
+            "seq": 46,
+            "role": "assistant",
+            "created_at": "2026-12-06T17:05:05Z",
+            "text": "Не получилось добавить фильм: каталог недоступен. Я сохранил запрос и попробую снова.",
+            "capture_id": "0193a1b2-0000-7000-8000-000000000024",
+            "results": [{
+              "type": "failed",
+              "intent": "movie.add",
+              "summary": "Матрица (1999) не добавлена",
+              "failure": {"code": "unavailable", "message": "Movies catalog unavailable", "retryable": true}
+            }]
+          },
+          {
+            "id": "0193a1b2-0000-7000-8000-000000000045",
+            "conversation_id": "0193a1b2-0000-7000-8000-000000000010",
+            "seq": 45,
+            "role": "assistant",
+            "created_at": "2026-12-06T17:04:05Z",
+            "text": "Про Португалию у вас записано:",
+            "capture_id": "0193a1b2-0000-7000-8000-000000000023",
+            "results": [{
+              "type": "answer",
+              "summary": "Поездка в Португалию во второй неделе июля; взять пляжные полотенца.",
+              "citations": [
+                {"type": "trip", "id": "0193a1b2-0000-7000-8000-000000000061", "title": "Португалия, июль", "url": null}
+              ]
+            }]
+          },
+          {
+            "id": "0193a1b2-0000-7000-8000-000000000044",
+            "conversation_id": "0193a1b2-0000-7000-8000-000000000010",
+            "seq": 44,
+            "role": "assistant",
+            "created_at": "2026-12-06T17:03:05Z",
+            "text": "Готово, задача отмечена.",
+            "capture_id": "0193a1b2-0000-7000-8000-000000000022",
+            "results": [{
+              "type": "done",
+              "intent": "task.complete",
+              "summary": "Задача «Купить батарейки» выполнена",
+              "record": {"type": "task", "id": "0193a1b2-0000-7000-8000-000000000062", "title": "Купить батарейки"},
+              "undo_available": true
+            }]
+          },
+          {
+            "id": "0193a1b2-0000-7000-8000-000000000043",
+            "conversation_id": "0193a1b2-0000-7000-8000-000000000010",
+            "seq": 43,
+            "role": "assistant",
+            "created_at": "2026-12-06T17:00:05Z",
+            "text": "Добавил полотенца. Молоко уже было в списке.",
+            "capture_id": "0193a1b2-0000-7000-8000-000000000020",
+            "results": [
+              {
+                "type": "saved",
+                "intent": "shopping.add",
+                "summary": "Полотенца добавлены в «Покупки»",
+                "record": {"type": "shopping_item", "id": "0193a1b2-0000-7000-8000-000000000063", "title": "Полотенца"},
+                "visibility": "family",
+                "undo_available": true
+              },
+              {
+                "type": "already_exists",
+                "intent": "shopping.add",
+                "summary": "Молоко уже в списке (2 л)",
+                "record": {"type": "shopping_item", "id": "0193a1b2-0000-7000-8000-000000000064", "title": "Молоко"}
+              }
+            ],
+            "interaction": null
+          },
+          {
+            "id": "0193a1b2-0000-7000-8000-000000000042",
+            "conversation_id": "0193a1b2-0000-7000-8000-000000000010",
+            "seq": 42,
+            "role": "user",
+            "created_at": "2026-12-06T17:00:01Z",
+            "text": "Добавь полотенца и молоко в список покупок",
+            "capture_id": "0193a1b2-0000-7000-8000-000000000020"
+          }
+        ]
+      }
+    }
+  ]
+}

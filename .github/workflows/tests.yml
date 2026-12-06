@@ -37,7 +37,7 @@ jobs:
       - run: poetry install --no-root
       - run: poetry run ruff check .
       - run: poetry run ruff format --check .
-      - run: poetry run mypy app tests
+      - run: poetry run mypy app tests scripts
       - run: poetry run pytest -q
 
   backend-image:

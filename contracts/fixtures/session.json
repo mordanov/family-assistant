@@ -1,0 +1,41 @@
+{
+  "flow": "session",
+  "side": "member",
+  "steps": [
+    {"name": "Refresh with the rotating token", "model": "RefreshRequest", "json": {"refresh_token": "rt_9sKd03LmZpQ"}},
+    {
+      "name": "New token pair",
+      "model": "DeviceSession",
+      "json": {
+        "token_type": "Bearer",
+        "access_token": "at_P0qL2mN",
+        "access_expires_at": "2026-12-06T18:30:00Z",
+        "refresh_token": "rt_Wq8zXc1",
+        "refresh_expires_at": "2027-03-06T18:15:00Z",
+        "me": {
+          "user": {"id": "0193a1b2-0000-7000-8000-000000000002", "display_name": "Маша"},
+          "family": {"id": "0193a1b2-0000-7000-8000-000000000001", "name": "Miveralta", "timezone": "Europe/Madrid"},
+          "device": {"id": "0193a1b2-0000-7000-8000-000000000003", "name": "Pixel 8"}
+        }
+      }
+    },
+    {
+      "name": "Device revoked or refresh token reused",
+      "model": "ErrorEnvelope",
+      "json": {"error": {"code": "session_revoked", "message": "Session revoked", "request_id": "req-2"}}
+    },
+    {
+      "name": "Family members for assignment pickers",
+      "model": "List<FamilyMember>",
+      "json": [
+        {"id": "0193a1b2-0000-7000-8000-000000000002", "display_name": "Маша"},
+        {"id": "0193a1b2-0000-7000-8000-000000000005", "display_name": "Маша"}
+      ]
+    },
+    {
+      "name": "Family settings",
+      "model": "FamilySettings",
+      "json": {"timezone": "Europe/Madrid", "default_visibility": "family", "quiet_hours": {"start": "22:00", "end": "07:30"}}
+    }
+  ]
+}
