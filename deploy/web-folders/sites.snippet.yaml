@@ -1,6 +1,6 @@
 # Append under `sites:` in web-folders/sites.yaml.
   - id: assistant
-    priority: 210
+    priority: 240
     cert_label: assistant
     domain:
       primary_var: ASSISTANT_PRIMARY_DOMAIN
