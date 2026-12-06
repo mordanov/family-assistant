@@ -17,17 +17,23 @@ The local probe credential defaults to `local-probe-token`. The debug Android bu
 | Capacity | About 3.2 GiB of available memory, no swap, 14 GiB free disk. | `assistant-db` is capped at 384 MiB and `assistant-api` at 256 MiB. |
 | Routing | `web-folders` renders `nginx/templates/<id>-*.conf.template` for each `sites.yaml` entry. | Additive `assistant` site; no changes to other sites. |
 | Hostname | `assistant.miveralta.ru` resolves to the VPS. | Release APK default base URL. |
-| Compose version, backup health | Not reachable via the read-only tooling. | Verify before the first deploy. |
+| Compose version | Docker Compose v5.1.3 on the VPS. | Supported. |
+| Backup health | Not verified. | Verify before storing family data (MIV-25). |
 
 Rollback: remove the `assistant` entries and run `docker compose rm -sf assistant-api assistant-migrate assistant-db`. The `assistant-db-data` volume is kept until it is explicitly deleted.
 
-## Web-folders integration (requires approval; not yet applied)
+## Web-folders integration (applied 2026-12-06, mordanov/web-folders#5)
 
 Files in `deploy/web-folders/` are drop-ins for `../web-projects/web-folders`:
 
 1. Copy `nginx/templates/assistant-*.conf.template` into `web-folders/nginx/templates/`.
 2. Append `sites.snippet.yaml` to `sites.yaml` and `compose.snippet.yaml` to `docker-compose.yaml` (plus the `assistant-db-data` volume and the nginx environment variables).
 3. Set `ASSISTANT_PRIMARY_DOMAIN=assistant.miveralta.ru`, `ASSISTANT_SERVER_NAMES=assistant.miveralta.ru`, `ASSISTANT_POSTGRES_PASSWORD`, `ASSISTANT_IMAGE=ghcr.io/...@sha256:...` and, for staging only, `ASSISTANT_PROBE_TOKEN` in the VPS `.env`.
-4. Issue the certificate, then `docker compose up -d --no-deps assistant-db assistant-migrate assistant-api` and reload nginx.
+4. Merging to web-folders `main` runs its deploy workflow, which starts the three services and checks `/health/ready`.
+5. Issue the certificate for this domain only (the VPS `.env` has no `LETSENCRYPT_EMAIL`, so `issue-certificates.sh` stops; the existing ACME account is reused):
+   `docker compose run --rm --entrypoint certbot certbot certonly --webroot --webroot-path /var/www/certbot --agree-tos --non-interactive --keep-until-expiring -d assistant.miveralta.ru`
+   Nginx switches to HTTPS on its next certificate poll (up to 5 minutes).
+
+To roll out a new image, set `ASSISTANT_IMAGE` to the digest shown in the "Build and publish" run summary and run `docker compose up -d --no-deps assistant-migrate assistant-api`. MIV-24 automates this.
 
 `MIVERALTA_PROBE_TOKEN` must be unset (or blank) in production; the API refuses to start in production when it is set.
