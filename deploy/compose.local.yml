@@ -21,18 +21,22 @@ services:
       retries: 10
 
   migrate:
-    build: ../backend
+    build: &api-build
+      context: ..
+      dockerfile: backend/Dockerfile
     command: ["alembic", "upgrade", "head"]
     environment: &api-env
       MIVERALTA_ENVIRONMENT: local
       MIVERALTA_DATABASE_URL: postgresql+asyncpg://assistant:assistant@db:5432/assistant
       MIVERALTA_PROBE_TOKEN: ${MIVERALTA_PROBE_TOKEN:-local-probe-token}
+      MIVERALTA_ADMIN_USERNAME: admin
+      MIVERALTA_ADMIN_BOOTSTRAP_PASSWORD: ${MIVERALTA_ADMIN_BOOTSTRAP_PASSWORD:-local-admin-password}
     depends_on:
       db:
         condition: service_healthy
 
   api:
-    build: ../backend
+    build: *api-build
     environment: *api-env
     ports:
       - "127.0.0.1:8000:8000"

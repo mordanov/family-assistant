@@ -118,7 +118,7 @@ async def test_capture_create_requires_idempotency_key(client: AsyncClient) -> N
 
 
 async def test_unimplemented_contract_route_returns_envelope(client: AsyncClient) -> None:
-    response = await client.get("/api/v1/auth/me")
+    response = await client.get("/api/v1/captures/0193a1b2-0000-7000-8000-000000000001")
     assert response.status_code == 501
     assert response.json()["error"]["code"] == "not_implemented"
 

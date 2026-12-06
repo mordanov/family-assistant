@@ -1,5 +1,6 @@
 from enum import StrEnum
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -20,16 +21,46 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     probe_token: SecretStr | None = None
 
-    @field_validator("probe_token", mode="before")
+    # HMAC key for enrollment codes, opaque tokens and CSRF tokens. Required outside local/test.
+    secret_key: SecretStr | None = None
+    admin_username: str | None = None
+    admin_bootstrap_password: SecretStr | None = None
+    family_name: str = "Miveralta"
+    family_timezone: str = "Europe/Madrid"
+    # Built admin Web UI (admin-web/dist); served at /admin when set.
+    admin_static_dir: Path | None = None
+
+    enrollment_ttl_seconds: int = 600
+    enrollment_poll_interval_seconds: int = 3
+    access_token_ttl_seconds: int = 900
+    refresh_token_ttl_days: int = 90
+    admin_session_ttl_seconds: int = 8 * 3600
+
+    @field_validator(
+        "probe_token", "secret_key", "admin_username", "admin_bootstrap_password", mode="before"
+    )
     @classmethod
     def _blank_token_is_unset(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value
 
     @model_validator(mode="after")
-    def _probe_never_in_production(self) -> "Settings":
+    def _validate_secrets(self) -> "Settings":
         if self.environment is Environment.PRODUCTION and self.probe_token is not None:
             raise ValueError("MIVERALTA_PROBE_TOKEN must not be set in production")
+        if self.environment in (Environment.STAGING, Environment.PRODUCTION):
+            key = self.secret_key.get_secret_value() if self.secret_key else ""
+            if len(key) < 32:
+                raise ValueError("MIVERALTA_SECRET_KEY must be set (32+ characters)")
+        if self.admin_bootstrap_password is not None:
+            if len(self.admin_bootstrap_password.get_secret_value()) < 12:
+                raise ValueError("MIVERALTA_ADMIN_BOOTSTRAP_PASSWORD must have 12+ characters")
         return self
+
+    @property
+    def signing_key(self) -> bytes:
+        if self.secret_key is not None:
+            return self.secret_key.get_secret_value().encode()
+        return b"miveralta-local-development-key-not-for-deployment"
 
     @property
     def probe_enabled(self) -> bool:

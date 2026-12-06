@@ -48,6 +48,20 @@ _STATUS_CODES = {
 }
 
 
+class ApiError(HTTPException):
+    """An HTTP error with an explicit stable code (for codes not implied by the status)."""
+
+    def __init__(
+        self,
+        status_code: int,
+        code: ErrorCode,
+        message: str,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        super().__init__(status_code, message, headers)
+        self.code = code
+
+
 def error_body(code: ErrorCode, message: str, details: Any = None) -> dict[str, Any]:
     error: dict[str, Any] = {"code": code, "message": message, "request_id": request_id_var.get()}
     if details is not None:
@@ -57,7 +71,11 @@ def error_body(code: ErrorCode, message: str, details: Any = None) -> dict[str, 
 
 async def _http_exception(_: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, HTTPException)
-    code = _STATUS_CODES.get(exc.status_code, ErrorCode.INTERNAL_ERROR)
+    code = (
+        exc.code
+        if isinstance(exc, ApiError)
+        else _STATUS_CODES.get(exc.status_code, ErrorCode.INTERNAL_ERROR)
+    )
     return JSONResponse(
         error_body(code, str(exc.detail)), status_code=exc.status_code, headers=exc.headers
     )

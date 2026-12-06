@@ -1,0 +1,13 @@
+# Build context is the repository root; only backend/ and admin-web/ are needed.
+*
+!backend/pyproject.toml
+!backend/poetry.lock
+!backend/alembic.ini
+!backend/alembic
+!backend/app
+!backend/scripts
+!admin-web
+admin-web/node_modules
+admin-web/dist
+**/__pycache__
+**/.env

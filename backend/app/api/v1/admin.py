@@ -1,15 +1,27 @@
-"""Administrator Web API contract. Cookie session + CSRF; never reachable with device tokens."""
+"""Administrator Web API. Cookie session + CSRF; never reachable with device tokens."""
 
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Query, Request, Response, status
 
+from app.api.v1.deps import (
+    Admin,
+    AdminMutation,
+    AppSettings,
+    DbSession,
+    client_ip,
+    decode_cursor,
+    encode_cursor,
+    rate_limit,
+)
 from app.api.v1.schemas.admin import (
     AdminLoginRequest,
     AdminMe,
     ApprovalResult,
     ApproveByCodeRequest,
+    AttachDeviceDecision,
+    AuditActor,
     AuditEvent,
     DeviceAdminView,
     EnrollmentLookupRequest,
@@ -20,52 +32,152 @@ from app.api.v1.schemas.admin import (
 )
 from app.api.v1.schemas.assistant import IntegrationStatus
 from app.api.v1.schemas.common import ERROR_RESPONSES, Page
-from app.api.v1.security import Cursor, Limit, admin_csrf, admin_session, not_implemented
+from app.api.v1.schemas.member import DeviceInfo
+from app.api.v1.security import ADMIN_SESSION_COOKIE, Cursor, Limit
+from app.domains.identity import admin_auth, enrollment, members, models
 
 router = APIRouter(prefix="/api/v1/admin", responses=ERROR_RESPONSES)
 
-Session = Annotated[str | None, Depends(admin_session)]
-Csrf = Annotated[str | None, Depends(admin_csrf)]
+COOKIE_PATH = "/api/v1/admin"
+
+
+def _admin_me(principal: admin_auth.AdminPrincipal) -> AdminMe:
+    return AdminMe(
+        admin_id=principal.user.id,
+        username=principal.user.username or "",
+        csrf_token=principal.csrf_token,
+    )
+
+
+def _pending(request: models.EnrollmentRequest) -> PendingEnrollment:
+    return PendingEnrollment(
+        request_id=request.id,
+        display_name=request.display_name,
+        device=DeviceInfo(
+            name=request.device_name,
+            platform="android",
+            os_version=request.device_os_version,
+            app_version=request.device_app_version,
+        ),
+        created_at=request.created_at,
+        expires_at=request.expires_at,
+    )
+
+
+def _member_view(user: models.User, active_devices: int) -> MemberAdminView:
+    return MemberAdminView(
+        id=user.id,
+        display_name=user.display_name,
+        status=user.status,
+        created_at=user.created_at,
+        active_device_count=active_devices,
+    )
+
+
+async def _member_with_count(db: DbSession, user: models.User) -> MemberAdminView:
+    counts = await members.active_device_counts(db, [user.id])
+    return _member_view(user, counts.get(user.id, 0))
+
+
+def _device_view(device: models.Device) -> DeviceAdminView:
+    return DeviceAdminView(
+        id=device.id,
+        user_id=device.user_id,
+        name=device.name,
+        platform="android",
+        app_version=device.app_version,
+        enrolled_at=device.enrolled_at,
+        last_seen_at=device.last_seen_at,
+        status=device.status,
+    )
+
+
+def _next_cursor(has_more: bool, last_id: UUID | None) -> str | None:
+    return encode_cursor(last_id) if has_more and last_id is not None else None
+
+
+# --- Authentication ------------------------------------------------------------------------
 
 
 @router.post("/auth/login", tags=["admin-auth"], response_model=AdminMe)
-async def admin_login(body: AdminLoginRequest) -> AdminMe:
-    not_implemented()
+async def admin_login(
+    body: AdminLoginRequest,
+    request: Request,
+    response: Response,
+    db: DbSession,
+    settings: AppSettings,
+) -> AdminMe:
+    rate_limit(request, "admin-login", client_ip(request), limit=10, window_seconds=60)
+    result = await admin_auth.login(db, settings, body.username, body.password)
+    response.set_cookie(
+        ADMIN_SESSION_COOKIE,
+        result.session_token,
+        max_age=settings.admin_session_ttl_seconds,
+        path=COOKIE_PATH,
+        secure=True,
+        httponly=True,
+        samesite="strict",
+    )
+    return _admin_me(result.principal)
 
 
 @router.post("/auth/logout", tags=["admin-auth"], status_code=status.HTTP_204_NO_CONTENT)
-async def admin_logout(session: Session, csrf: Csrf) -> None:
-    not_implemented()
+async def admin_logout(principal: AdminMutation, response: Response, db: DbSession) -> None:
+    await admin_auth.logout(db, principal)
+    response.delete_cookie(
+        ADMIN_SESSION_COOKIE, path=COOKIE_PATH, secure=True, httponly=True, samesite="strict"
+    )
 
 
 @router.get("/auth/me", tags=["admin-auth"], response_model=AdminMe)
-async def admin_me(session: Session) -> AdminMe:
-    not_implemented()
+async def admin_me(principal: Admin) -> AdminMe:
+    return _admin_me(principal)
+
+
+# --- Enrollment ----------------------------------------------------------------------------
 
 
 @router.get(
     "/enrollment/pending", tags=["admin-enrollment"], response_model=list[PendingEnrollment]
 )
-async def list_pending_enrollments(session: Session) -> list[PendingEnrollment]:
-    not_implemented()
+async def list_pending_enrollments(principal: Admin, db: DbSession) -> list[PendingEnrollment]:
+    return [_pending(r) for r in await enrollment.list_pending(db, principal.user.family_id)]
 
 
 @router.post(
     "/enrollment/lookup-by-code", tags=["admin-enrollment"], response_model=PendingEnrollment
 )
 async def lookup_enrollment(
-    body: EnrollmentLookupRequest, session: Session, csrf: Csrf
+    body: EnrollmentLookupRequest, principal: AdminMutation, db: DbSession, settings: AppSettings
 ) -> PendingEnrollment:
-    not_implemented()
+    return _pending(await enrollment.lookup(db, settings, principal.user, body.code))
 
 
 @router.post(
     "/enrollment/approve-by-code", tags=["admin-enrollment"], response_model=ApprovalResult
 )
 async def approve_enrollment(
-    body: ApproveByCodeRequest, session: Session, csrf: Csrf
+    body: ApproveByCodeRequest, principal: AdminMutation, db: DbSession, settings: AppSettings
 ) -> ApprovalResult:
-    not_implemented()
+    decision = body.decision
+    if isinstance(decision, AttachDeviceDecision):
+        create_name, attach_id = None, decision.user_id
+    else:
+        create_name, attach_id = decision.display_name, None
+    approval = await enrollment.approve(
+        db,
+        settings,
+        principal.user,
+        code=body.code,
+        request_id=body.request_id,
+        create_member_name=create_name,
+        attach_user_id=attach_id,
+    )
+    return ApprovalResult(
+        request_id=approval.request_id,
+        member=await _member_with_count(db, approval.member),
+        device=_device_view(approval.device),
+    )
 
 
 @router.post(
@@ -74,38 +186,50 @@ async def approve_enrollment(
     status_code=status.HTTP_204_NO_CONTENT,
 )
 async def reject_enrollment(
-    request_id: UUID, body: RejectEnrollmentRequest, session: Session, csrf: Csrf
+    request_id: UUID, body: RejectEnrollmentRequest, principal: AdminMutation, db: DbSession
 ) -> None:
-    not_implemented()
+    await enrollment.reject(db, principal.user, request_id, body.reason)
+
+
+# --- Members -------------------------------------------------------------------------------
 
 
 @router.get("/users", tags=["admin-members"], response_model=Page[MemberAdminView])
 async def list_members(
-    session: Session, cursor: Cursor = None, limit: Limit = 50
+    principal: Admin, db: DbSession, cursor: Cursor = None, limit: Limit = 50
 ) -> Page[MemberAdminView]:
-    not_implemented()
+    rows = await members.list_members(db, principal.user, decode_cursor(cursor), limit)
+    page = rows[:limit]
+    counts = await members.active_device_counts(db, [u.id for u in page])
+    return Page[MemberAdminView](
+        items=[_member_view(u, counts.get(u.id, 0)) for u in page],
+        next_cursor=_next_cursor(len(rows) > limit, page[-1].id if page else None),
+    )
 
 
 @router.get("/users/{user_id}", tags=["admin-members"], response_model=MemberAdminView)
-async def get_member(user_id: UUID, session: Session) -> MemberAdminView:
-    not_implemented()
+async def get_member(user_id: UUID, principal: Admin, db: DbSession) -> MemberAdminView:
+    return await _member_with_count(db, await members.get_member(db, principal.user, user_id))
 
 
 @router.patch("/users/{user_id}", tags=["admin-members"], response_model=MemberAdminView)
 async def update_member(
-    user_id: UUID, body: MemberPatch, session: Session, csrf: Csrf
+    user_id: UUID, body: MemberPatch, principal: AdminMutation, db: DbSession
 ) -> MemberAdminView:
-    not_implemented()
+    member = await members.rename(db, principal.user, user_id, body.display_name)
+    return await _member_with_count(db, member)
 
 
 @router.post("/users/{user_id}/disable", tags=["admin-members"], response_model=MemberAdminView)
-async def disable_member(user_id: UUID, session: Session, csrf: Csrf) -> MemberAdminView:
-    not_implemented()
+async def disable_member(user_id: UUID, principal: AdminMutation, db: DbSession) -> MemberAdminView:
+    member = await members.set_status(db, principal.user, user_id, "disabled")
+    return await _member_with_count(db, member)
 
 
 @router.post("/users/{user_id}/enable", tags=["admin-members"], response_model=MemberAdminView)
-async def enable_member(user_id: UUID, session: Session, csrf: Csrf) -> MemberAdminView:
-    not_implemented()
+async def enable_member(user_id: UUID, principal: AdminMutation, db: DbSession) -> MemberAdminView:
+    member = await members.set_status(db, principal.user, user_id, "active")
+    return await _member_with_count(db, member)
 
 
 @router.post(
@@ -113,35 +237,76 @@ async def enable_member(user_id: UUID, session: Session, csrf: Csrf) -> MemberAd
     tags=["admin-members"],
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def revoke_member_sessions(user_id: UUID, session: Session, csrf: Csrf) -> None:
-    not_implemented()
+async def revoke_member_sessions(user_id: UUID, principal: AdminMutation, db: DbSession) -> None:
+    await members.revoke_sessions(db, principal.user, user_id)
+
+
+# --- Devices -------------------------------------------------------------------------------
 
 
 @router.get("/devices", tags=["admin-devices"], response_model=Page[DeviceAdminView])
 async def list_devices(
-    session: Session,
+    principal: Admin,
+    db: DbSession,
     user_id: Annotated[UUID | None, Query()] = None,
     cursor: Cursor = None,
     limit: Limit = 50,
 ) -> Page[DeviceAdminView]:
-    not_implemented()
+    rows = await members.list_devices(db, principal.user, user_id, decode_cursor(cursor), limit)
+    page = rows[:limit]
+    return Page[DeviceAdminView](
+        items=[_device_view(d) for d in page],
+        next_cursor=_next_cursor(len(rows) > limit, page[-1].id if page else None),
+    )
 
 
 @router.post("/devices/{device_id}/revoke", tags=["admin-devices"], response_model=DeviceAdminView)
-async def revoke_device(device_id: UUID, session: Session, csrf: Csrf) -> DeviceAdminView:
-    not_implemented()
+async def revoke_device(
+    device_id: UUID, principal: AdminMutation, db: DbSession
+) -> DeviceAdminView:
+    return _device_view(await members.revoke_device(db, principal.user, device_id))
+
+
+# --- Audit and integrations ----------------------------------------------------------------
+
+
+def _audit_event(record: models.AuditRecord) -> AuditEvent:
+    return AuditEvent(
+        id=record.id,
+        occurred_at=record.occurred_at,
+        actor=AuditActor(
+            type=record.actor_type,
+            id=record.actor_id,
+            label=record.actor_label,
+        ),
+        action=record.action,
+        target_type=record.target_type,
+        target_id=record.target_id,
+        outcome=record.outcome,
+        metadata=record.metadata_,
+    )
 
 
 @router.get("/audit-events", tags=["admin-audit"], response_model=Page[AuditEvent])
 async def list_audit_events(
-    session: Session,
+    principal: Admin,
+    db: DbSession,
     action: Annotated[str | None, Query(max_length=64)] = None,
     cursor: Cursor = None,
     limit: Limit = 50,
 ) -> Page[AuditEvent]:
-    not_implemented()
+    rows = await members.list_audit(db, principal.user, action, decode_cursor(cursor), limit)
+    page = rows[:limit]
+    return Page[AuditEvent](
+        items=[_audit_event(r) for r in page],
+        next_cursor=_next_cursor(len(rows) > limit, page[-1].id if page else None),
+    )
 
 
 @router.get("/integrations", tags=["admin-integrations"], response_model=list[IntegrationStatus])
-async def list_admin_integrations(session: Session) -> list[IntegrationStatus]:
-    not_implemented()
+async def list_admin_integrations(principal: Admin) -> list[IntegrationStatus]:
+    # Providers are wired by MIV-17..22; until then each truthfully reports not_configured.
+    return [
+        IntegrationStatus(provider=provider, scope="family", status="not_configured")
+        for provider in ("google", "movies", "kitchen")
+    ]

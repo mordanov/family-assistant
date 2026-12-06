@@ -55,6 +55,22 @@ Credential rules:
 - An admin session cannot call member routes, and a device token cannot call admin routes.
 - Administration grants no access to members' conversations or private records.
 
+Enrollment and session semantics (MIV-04):
+- **Replay.** Repeating `POST /auth/enrollment-requests` with the same `Idempotency-Key` and body
+  while the request is pending returns the same `request_id` with a **new** code and polling token.
+  Raw values are never stored, so the earlier code and token stop working. A different body returns
+  `409 idempotency_key_reused`; a key whose request is closed returns `409 enrollment_unavailable`.
+- **Delivery.** Approval creates the member and device in one transaction. Tokens are minted on the
+  first status poll after approval; after that poll, the polling token returns `401`.
+- **Expired access token** returns `401 unauthorized`: refresh once and retry.
+  **Revoked device, disabled member, or refresh-token reuse** returns `401 session_revoked`: forget
+  the credentials and enroll again. Disabling a member revokes all their devices, and re-enabling
+  does not restore them. `POST /auth/logout` revokes the calling device.
+- **Admin enrollment errors.** An unknown, expired, or closed code returns `404` (lookup) or
+  `409` (approve/reject) `enrollment_unavailable`. An unknown member for `attach_device` returns
+  `404`; a disabled one returns `409 conflict`. Repeated wrong codes and failed logins are
+  rate-limited (`429 rate_limited` with `Retry-After`) and audited.
+
 ## Privacy and ownership
 
 - Every family-scoped record has `family_id`, `created_by`, `visibility` (`family` or `private`)

@@ -1,7 +1,7 @@
 """Security schemes and shared request headers for the v1 contract.
 
-The schemes are declared with auto_error=False so that contract stubs publish them in OpenAPI;
-real enforcement is added by the tickets that implement each route.
+The schemes are declared with auto_error=False; enforcement lives in app.api.v1.deps so that
+every failure uses the standard error envelope. Contract stubs still publish them in OpenAPI.
 """
 
 from typing import Annotated, NoReturn

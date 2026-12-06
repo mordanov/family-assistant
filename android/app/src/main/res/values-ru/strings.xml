@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="enroll_welcome_title">Добро пожаловать</string>
+    <string name="enroll_welcome_body">Чтобы подключить этот телефон к семейному ассистенту, введите своё имя. Администратор подтвердит подключение.</string>
+    <string name="enroll_name_label">Ваше имя</string>
+    <string name="enroll_continue">Продолжить</string>
+    <string name="enroll_code_title">Ваш код</string>
+    <string name="enroll_code_instructions">Сообщите этот код администратору. Он введёт его в панели администратора и подтвердит этот телефон.</string>
+    <string name="enroll_expires_at">Код действует до %1$s</string>
+    <string name="enroll_waiting">Ждём подтверждения…</string>
+    <string name="enroll_offline">Нет связи с сервером. Пробуем снова…</string>
+    <string name="enroll_cancel">Отменить запрос</string>
+    <string name="enroll_rejected_title">Запрос отклонён</string>
+    <string name="enroll_rejected_body">Администратор отклонил этот запрос. Свяжитесь с ним и попробуйте снова, если нужно.</string>
+    <string name="enroll_expired_title">Срок действия кода истёк</string>
+    <string name="enroll_expired_body">Код не подтвердили вовремя. Начните заново, чтобы получить новый код.</string>
+    <string name="enroll_cancelled_title">Запрос отменён</string>
+    <string name="enroll_cancelled_body">Вы можете начать заново в любой момент.</string>
+    <string name="enroll_start_again">Начать заново</string>
+
+    <string name="home_greeting">Привет, %1$s!</string>
+    <string name="home_coming_soon">Телефон подключён. Скоро здесь появится ассистент.</string>
+
+    <string name="sign_out_title">Выйти?</string>
+    <string name="sign_out_body">Телефон будет отключён. Чтобы снова пользоваться ассистентом, понадобится новое подтверждение администратора.</string>
+
+    <string name="action_sign_out">Выйти</string>
+    <string name="action_cancel">Отмена</string>
+    <string name="action_retry_now">Повторить</string>
+    <string name="action_open_menu">Открыть меню</string>
+
+    <string name="error_network">Не удаётся связаться с сервером. Проверьте подключение и попробуйте снова.</string>
+    <string name="error_rate_limited">Слишком много попыток. Подождите несколько минут и попробуйте снова.</string>
+    <string name="error_server">На сервере что-то пошло не так. Попробуйте позже.</string>
+</resources>

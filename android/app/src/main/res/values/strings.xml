@@ -1,4 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Miveralta</string>
+
+    <string name="enroll_welcome_title">Welcome</string>
+    <string name="enroll_welcome_body">To connect this phone to the family assistant, enter your name. The administrator will confirm it.</string>
+    <string name="enroll_name_label">Your name</string>
+    <string name="enroll_continue">Continue</string>
+    <string name="enroll_code_title">Your code</string>
+    <string name="enroll_code_instructions">Tell this code to the administrator. They will enter it in the admin panel and approve this phone.</string>
+    <string name="enroll_expires_at">The code is valid until %1$s</string>
+    <string name="enroll_waiting">Waiting for approval…</string>
+    <string name="enroll_offline">No connection to the server. Trying again…</string>
+    <string name="enroll_cancel">Cancel request</string>
+    <string name="enroll_rejected_title">Request declined</string>
+    <string name="enroll_rejected_body">The administrator declined this request. Talk to them and try again if needed.</string>
+    <string name="enroll_expired_title">The code has expired</string>
+    <string name="enroll_expired_body">The code was not approved in time. Start again to get a new code.</string>
+    <string name="enroll_cancelled_title">Request cancelled</string>
+    <string name="enroll_cancelled_body">You can start again at any time.</string>
+    <string name="enroll_start_again">Start again</string>
+
+    <string name="home_greeting">Hi, %1$s!</string>
+    <string name="home_coming_soon">This phone is connected. The assistant will appear here soon.</string>
+
+    <string name="sign_out_title">Sign out?</string>
+    <string name="sign_out_body">This phone will be disconnected. To use the assistant again, you will need a new approval from the administrator.</string>
+
+    <string name="action_sign_out">Sign out</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_retry_now">Retry now</string>
+    <string name="action_open_menu">Open menu</string>
+
+    <string name="error_network">Can\'t reach the server. Check the connection and try again.</string>
+    <string name="error_rate_limited">Too many attempts. Wait a few minutes and try again.</string>
+    <string name="error_server">Something went wrong on the server. Try again later.</string>
 </resources>
