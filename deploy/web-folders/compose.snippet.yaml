@@ -1,0 +1,41 @@
+# Append under `services:` in web-folders/docker-compose.yaml, add `assistant-db-data:`
+# under `volumes:`, and append ASSISTANT_PRIMARY_DOMAIN / ASSISTANT_SERVER_NAMES to
+# nginx.environment. Assistant uses its own pgvector instance: the shared
+# postgis/postgis:16-3.4 server has no `vector` extension and must not be rebuilt for it.
+  assistant-db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: assistant
+      POSTGRES_USER: assistant
+      POSTGRES_PASSWORD: ${ASSISTANT_POSTGRES_PASSWORD:?set ASSISTANT_POSTGRES_PASSWORD}
+    volumes:
+      - assistant-db-data:/var/lib/postgresql/data
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U assistant -d assistant"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  assistant-migrate:
+    image: ${ASSISTANT_IMAGE:?set ASSISTANT_IMAGE to an immutable digest}
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    environment: &assistant-env
+      MIVERALTA_ENVIRONMENT: ${ASSISTANT_ENVIRONMENT:-staging}
+      MIVERALTA_DATABASE_URL: postgresql+asyncpg://assistant:${ASSISTANT_POSTGRES_PASSWORD}@assistant-db:5432/assistant
+      # Staging only. Leave unset in production; the API refuses to start if it is set there.
+      MIVERALTA_PROBE_TOKEN: ${ASSISTANT_PROBE_TOKEN:-}
+    depends_on:
+      assistant-db:
+        condition: service_healthy
+
+  assistant-api:
+    image: ${ASSISTANT_IMAGE:?set ASSISTANT_IMAGE to an immutable digest}
+    restart: unless-stopped
+    environment: *assistant-env
+    mem_limit: 256m
+    depends_on:
+      assistant-migrate:
+        condition: service_completed_successfully

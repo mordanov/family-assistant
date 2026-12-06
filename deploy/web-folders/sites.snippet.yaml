@@ -1,0 +1,9 @@
+# Append under `sites:` in web-folders/sites.yaml.
+  - id: assistant
+    priority: 210
+    cert_label: assistant
+    domain:
+      primary_var: ASSISTANT_PRIMARY_DOMAIN
+      server_names_var: ASSISTANT_SERVER_NAMES
+    health_path: /health/ready
+    compose_services: [assistant-db, assistant-migrate, assistant-api]

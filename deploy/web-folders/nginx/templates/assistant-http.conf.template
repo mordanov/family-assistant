@@ -1,0 +1,14 @@
+# Used only until the certificate exists; the API itself is never served over plain HTTP.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${ASSISTANT_SERVER_NAMES};
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    location / {
+        return 503;
+    }
+}

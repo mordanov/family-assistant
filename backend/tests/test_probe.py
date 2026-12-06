@@ -56,8 +56,9 @@ async def test_invalid_probe_id_returns_validation_envelope(client: AsyncClient)
     assert response.json()["error"]["code"] == "validation_error"
 
 
-async def test_probe_route_absent_without_token() -> None:
-    async for client in open_client(make_settings(probe_token=None)):
+@pytest.mark.parametrize("token", [None, "", "  "])
+async def test_probe_route_absent_without_token(token: str | None) -> None:
+    async for client in open_client(make_settings(probe_token=token)):
         response = await client.post("/api/v1/probe", json={"probe_id": str(uuid4())})
     assert response.status_code == 404
 
@@ -65,3 +66,8 @@ async def test_probe_route_absent_without_token() -> None:
 def test_production_rejects_probe_token() -> None:
     with pytest.raises(ValidationError):
         Settings(_env_file=None, environment=Environment.PRODUCTION, probe_token="x")
+
+
+def test_production_accepts_blank_probe_token() -> None:
+    settings = Settings(_env_file=None, environment=Environment.PRODUCTION, probe_token="")
+    assert not settings.probe_enabled

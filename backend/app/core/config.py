@@ -1,7 +1,7 @@
 from enum import StrEnum
 from functools import lru_cache
 
-from pydantic import SecretStr, model_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,6 +19,11 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://assistant:assistant@localhost:55433/assistant"
     log_level: str = "INFO"
     probe_token: SecretStr | None = None
+
+    @field_validator("probe_token", mode="before")
+    @classmethod
+    def _blank_token_is_unset(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
 
     @model_validator(mode="after")
     def _probe_never_in_production(self) -> "Settings":
