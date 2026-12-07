@@ -81,28 +81,31 @@ internal fun VoiceCapture(voice: VoicePreview, busy: Boolean, onSend: (File) -> 
     when {
         voice.recording -> {
             Text(stringResource(R.string.capture_recording, seconds / 60, seconds % 60))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { if (!voice.stop()) error = R.string.capture_audio_error }) {
-                    Text(stringResource(R.string.capture_stop))
-                }
-                TextButton(onClick = voice::discard) { Text(stringResource(R.string.action_cancel)) }
-            }
+            VoiceCaptureControls(
+                recording = true,
+                hasPreview = false,
+                playing = false,
+                enabled = true,
+                onStop = { if (!voice.stop()) error = R.string.capture_audio_error },
+                onCancel = voice::discard,
+                onPlay = {},
+                onSend = {},
+            )
         }
         voice.preview != null -> {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(enabled = !busy, onClick = {
+            VoiceCaptureControls(
+                recording = false,
+                hasPreview = true,
+                playing = voice.playing,
+                enabled = !busy,
+                onStop = {},
+                onCancel = voice::discard,
+                onPlay = {
                     if (voice.playing) voice.stopPlayback()
                     else if (!voice.play()) error = R.string.capture_audio_error
-                }) {
-                    Text(stringResource(if (voice.playing) R.string.capture_stop else R.string.capture_play))
-                }
-                TextButton(enabled = !busy, onClick = voice::discard) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-            Button(enabled = !busy, onClick = { voice.preview?.let(onSend) }) {
-                Text(stringResource(R.string.capture_send_audio))
-            }
+                },
+                onSend = { voice.preview?.let(onSend) },
+            )
         }
         else -> Button(
             modifier = Modifier.fillMaxWidth(),
@@ -121,6 +124,40 @@ internal fun VoiceCapture(voice: VoicePreview, busy: Boolean, onSend: (File) -> 
         ) { Text(stringResource(R.string.capture_record_audio)) }
     }
     error?.let { Text(stringResource(it)) }
+}
+
+@Composable
+internal fun VoiceCaptureControls(
+    recording: Boolean,
+    hasPreview: Boolean,
+    playing: Boolean,
+    enabled: Boolean,
+    onStop: () -> Unit,
+    onCancel: () -> Unit,
+    onPlay: () -> Unit,
+    onSend: () -> Unit,
+) {
+    when {
+        recording -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = enabled, onClick = onStop) { Text(stringResource(R.string.capture_stop)) }
+            TextButton(enabled = enabled, onClick = onCancel) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+        hasPreview -> {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(enabled = enabled, onClick = onPlay) {
+                    Text(stringResource(if (playing) R.string.capture_stop else R.string.capture_play))
+                }
+                TextButton(enabled = enabled, onClick = onCancel) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+            Button(enabled = enabled, onClick = onSend) {
+                Text(stringResource(R.string.capture_send_audio))
+            }
+        }
+    }
 }
 
 internal class VoicePreview(private val context: Context) {

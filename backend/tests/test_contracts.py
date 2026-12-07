@@ -98,6 +98,22 @@ def test_capture_original_is_not_patchable() -> None:
     assert set(assistant.CapturePatch.model_fields) == {"visibility"}
 
 
+def test_search_request_rejects_blank_query_and_out_of_range_limit() -> None:
+    with pytest.raises(ValueError):
+        assistant.SearchRequest(q="   ")
+    with pytest.raises(ValueError):
+        assistant.SearchRequest(q="picnic", limit=101)
+
+
+def test_search_request_rejects_reversed_date_range() -> None:
+    with pytest.raises(ValueError):
+        assistant.SearchRequest(
+            q="picnic",
+            created_after="2026-12-07T00:00:00Z",
+            created_before="2026-12-06T00:00:00Z",
+        )
+
+
 def test_every_api_model_forbids_unknown_fields() -> None:
     for name, model in MODELS.items():
         if isinstance(model, type) and issubclass(model, BaseModel):

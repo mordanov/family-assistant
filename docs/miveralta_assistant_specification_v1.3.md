@@ -1294,16 +1294,13 @@ content as untrusted data.
 
 ## 9.1. Search strategy
 
-Implement hybrid search combining:
-
-1.  PostgreSQL full-text search.
-2.  pgvector semantic search.
-3.  Structured metadata filters.
-4.  Family and visibility restrictions.
-
-Use a ranking strategy that can combine lexical and semantic relevance.
-Keep ranking weights configurable and evaluate them using realistic
-example queries.
+Search captures with PostgreSQL full-text search and structured filters,
+applying family and visibility restrictions before returning content.
+Lexical search is always available. Optional semantic retrieval uses
+version-matched pgvector embeddings. When enabled, include records matching
+either lexical or semantic retrieval and order by the greater of normalized
+lexical rank and cosine-similarity score; break ties by newest capture time,
+then capture ID. Cursor paging must preserve this order.
 
 ## 9.2. Search response
 
@@ -1311,18 +1308,10 @@ For a query such as:
 
 > What do we want to bring from Russia?
 
-The system should:
-
-1.  Identify `knowledge.search`.
-2.  Extract relevant concepts.
-3.  Search accessible captures and entities.
-4.  Rank and group results.
-5.  Generate a concise summary.
-6.  Include references to original captures.
-7.  Clearly indicate uncertainty or conflicting records.
-
-The model must not invent missing information. Every factual item in a
-generated answer must be traceable to retrieved source records.
+The current search API returns ranked capture results, snippets, and
+authorized related-capture references. It does not generate a summary or
+answer. Any future generated answer must cite retrieved source records and
+must not invent missing information or conceal uncertainty/conflicts.
 
 ## 9.3. Search access control
 
@@ -1337,6 +1326,26 @@ Reprocessing must preserve prior interpretations and record the new
 processing version.
 
 Embedding jobs must be retryable and idempotent.
+
+Semantic embeddings are opt-in (`MIVERALTA_EMBEDDINGS_ENABLED=false` by
+default) and currently support `text-embedding-3-small`. When enabled, the
+worker sends eligible capture text, transcript, and URL content to OpenAI for
+indexing, and the API sends each search query to OpenAI for query embedding.
+Raw audio is not sent by the embedding path. Do not enable this without
+reviewing provider privacy requirements and obtaining authorization for the
+data involved. The lexical search path remains available when embeddings are
+disabled. If embedding generation fails while enabled, log the provider
+failure and return lexical-only results.
+
+The worker discovers missing or stale embeddings and schedules indexing;
+new eligible captures are enqueued on creation. A visibility change
+invalidates the prior vector before it can be used again. Search and indexing
+apply member visibility checks before using capture content. Disabling
+embeddings stops semantic retrieval but does not remove stored vectors.
+
+MIV-11 search and MIV-12 Android chat extend the merged MIV-10 action
+confirmation behavior; they do not change its confirmation digest,
+idempotency, or execution rules.
 
 ------------------------------------------------------------------------
 
@@ -1628,6 +1637,17 @@ reads server processing status separately.
 - Confirmation for consequential or destructive operations.
 - No fake or inert controls.
 - No secrets or personal content in debug logs.
+
+## 12.7. Android chat, inbox and search
+
+Chat is the default destination. It restores the latest conversation messages
+in chronological order, catches up by message sequence, and presents local
+capture-delivery states with retry. Processing-status polling is bounded and
+stops when chat is not lifecycle-started. Inbox provides pending interaction
+and relationship review. Search shows paginated, member-authorized capture
+results and opens result detail only through the authorized capture endpoint.
+Navigation may show unavailable states for domain destinations not yet
+implemented; these are not functional domain modules.
 
 ------------------------------------------------------------------------
 

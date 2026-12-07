@@ -13,6 +13,90 @@ from tests.test_identity import API, Env, bearer, enrolled_device
 from tests.test_identity import env as env  # noqa: F401
 
 
+def test_extraction_accepts_bounded_topics_and_reference_candidates() -> None:
+    from app.domains.capture.assistant_types import Extraction
+
+    extracted = Extraction.model_validate(
+        {
+            "mode": "discussion",
+            "reply": "Noted.",
+            "options": [],
+            "intents": [],
+            "target_seq": None,
+            "topics": ["family travel"],
+            "references": [
+                {
+                    "target_seq": 2,
+                    "relation_type": "related_to",
+                    "rationale": "Both messages discuss the same trip.",
+                    "confidence": 0.8,
+                }
+            ],
+        }
+    )
+    assert extracted.topics == ["family travel"]
+    assert extracted.references[0].target_seq == 2
+
+
+async def test_assistant_discards_unknown_relationship_without_losing_valid_intent(
+    tmp_path: Path,
+) -> None:
+    from app.api.v1.schemas.assistant import CaptureOriginal
+    from app.domains.capture.assistant import Assistant
+    from app.domains.capture.assistant_types import Extraction, RecentMessage
+    from app.domains.capture.processing import CaptureWork
+
+    class Provider:
+        async def transcribe(self, file: Path) -> str:
+            raise AssertionError("unexpected audio")
+
+        async def extract(self, turn: Any) -> Extraction:
+            return Extraction.model_validate(
+                {
+                    "mode": "propose",
+                    "reply": "I can add that task.",
+                    "options": [],
+                    "intents": [
+                        {
+                            "intent": "task.create",
+                            "subject": "Buy milk",
+                            "detail": None,
+                            "confidence": 0.9,
+                            "referenced_seq": None,
+                            "temporal_phrase": None,
+                        }
+                    ],
+                    "target_seq": None,
+                    "topics": [],
+                    "references": [
+                        {
+                            "target_seq": 99,
+                            "relation_type": "related_to",
+                            "rationale": "Unverified reference.",
+                            "confidence": 0.7,
+                        }
+                    ],
+                }
+            )
+
+    worker = Assistant(Provider(), tmp_path, extraction_model="test", transcription_model="test")
+    result = await worker(
+        CaptureWork(
+            uuid4(),
+            "test",
+            CaptureOriginal(text="This mentions an earlier item.", url=None, attachments=[]),
+            (RecentMessage(2, "user", "Earlier item."),),
+        )
+    )
+    assert result.status == "needs_review"
+    assert result.reply is not None
+    assert result.reply.text == "I can add that task."
+    output = result.interpretation["output"]
+    assert isinstance(output, dict)
+    assert output["intents"][0]["intent"] == "task.create"
+    assert output["references"] == []
+
+
 @pytest.mark.parametrize("scenario", ["confirmed", "rejected", "expired", "changed", "retracted"])
 async def test_sharing_action_requires_exact_single_use_owner_confirmation(
     env: Env,

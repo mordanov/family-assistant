@@ -85,6 +85,32 @@ Before a downgrade, stop
 Assistant services and back up the database: reverting `0007` removes
 confirmation history and does not undo completed shares.
 
+MIV-11 adds migration `0008` on top of MIV-10's `0007`; it adds search
+indexes and does not alter MIV-10 confirmation or action execution behavior.
+Run the migration with the new image before starting the new API, worker, and
+scheduler. Do not enable embeddings as part of the rollout. Lexical search
+works without an external provider.
+
+Semantic search is opt-in and off by default. To enable it in the shared
+stack, set `ASSISTANT_EMBEDDINGS_ENABLED=true` and
+`ASSISTANT_OPENAI_EMBEDDING_MODEL=text-embedding-3-small`. The worker also
+needs `ASSISTANT_OPENAI_API_KEY` to index capture text; the API needs the
+separately scoped `ASSISTANT_OPENAI_EMBEDDING_API_KEY` to embed search
+queries. The API-scoped key is not passed to the worker or other services.
+For local Compose use `MIVERALTA_EMBEDDINGS_ENABLED`,
+`MIVERALTA_OPENAI_EMBEDDING_MODEL`, `MIVERALTA_OPENAI_API_KEY` for the
+worker, and `MIVERALTA_OPENAI_EMBEDDING_API_KEY` for the API.
+
+When enabled, the worker sends eligible capture text, transcript, and URL
+content to OpenAI for indexing; the API sends search query text to OpenAI.
+The embedding path does not send raw audio. Review OpenAI's privacy terms and
+obtain authorization before enabling this for family data. The worker
+automatically indexes eligible existing captures that lack a current vector
+and re-indexes content changed since indexing. Visibility changes invalidate
+the old vector; member-scoped filtering still applies to both indexing and
+search. Disabling embeddings disables semantic retrieval but leaves vectors
+stored in PostgreSQL.
+
 Enabling the adapter allows private text, audio, and bounded earlier turns to
 be sent to OpenAI. Enable only after reviewing provider privacy requirements
 and obtaining authorization for the data being processed. Do not enable it on

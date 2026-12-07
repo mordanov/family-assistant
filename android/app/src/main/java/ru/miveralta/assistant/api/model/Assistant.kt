@@ -80,6 +80,75 @@ data class Capture(
 data class CapturePatch(val visibility: Visibility)
 
 @Serializable
+data class SearchRequest(
+    val q: String,
+    val createdAfter: Instant? = null,
+    val createdBefore: Instant? = null,
+    val status: CaptureStatus? = null,
+    val limit: Int = 20,
+    val cursor: String? = null,
+)
+
+@Serializable
+data class SearchHit(
+    val captureId: UUID,
+    val title: String,
+    val snippet: String,
+    val score: Double,
+    val createdAt: Instant,
+    val record: RecordRef,
+    val related: List<RecordRef> = emptyList(),
+)
+
+@Serializable
+enum class RelationshipType {
+    @SerialName("related_to") RELATED_TO,
+    @SerialName("part_of") PART_OF,
+    @SerialName("follows") FOLLOWS,
+}
+
+@Serializable
+enum class RelationshipProvenance {
+    @SerialName("ai_inferred") AI_INFERRED,
+    @SerialName("user_stated") USER_STATED,
+}
+
+@Serializable
+enum class RelationshipStatus {
+    @SerialName("pending") PENDING,
+    @SerialName("accepted") ACCEPTED,
+    @SerialName("rejected") REJECTED,
+    @SerialName("expired") EXPIRED,
+}
+
+@Serializable
+data class RelationshipSuggestion(
+    val id: UUID,
+    val source: RecordRef,
+    val target: RecordRef,
+    val relationType: RelationshipType,
+    val rationale: String,
+    val confidence: Double,
+    val provenance: RelationshipProvenance,
+    val model: String,
+    val promptVersion: String,
+    val status: RelationshipStatus,
+    val sourceSeq: Long,
+    val targetSeq: Long,
+    val createdAt: Instant,
+    val resolvedAt: Instant? = null,
+)
+
+@Serializable
+enum class RelationshipDecision {
+    @SerialName("accept") ACCEPT,
+    @SerialName("reject") REJECT,
+}
+
+@Serializable
+data class RelationshipResolveRequest(val decision: RelationshipDecision)
+
+@Serializable
 data class Conversation(
     val id: UUID,
     val startedAt: Instant,

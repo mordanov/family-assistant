@@ -114,7 +114,6 @@ internal fun CaptureScreen(owner: UUID, vm: AppViewModel, history: Boolean, modi
         if (history) { if (voice.recording) voice.discard() else voice.stopPlayback() }
     }
     LaunchedEffect(history, rows.count { it.state == "sent" }) { if (history) load() }
-
     val serverIds = remote.map { it.id.toString() }.toSet()
     val local = if (history) rows.filter { it.serverId !in serverIds } else rows.filter { it.state != "sent" }
     LazyColumn(

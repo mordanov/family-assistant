@@ -15,6 +15,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import ru.miveralta.assistant.api.model.DeviceInfo
 import ru.miveralta.assistant.api.model.EnrollmentCreateRequest
+import ru.miveralta.assistant.api.model.RelationshipDecision
+import ru.miveralta.assistant.api.model.ResolveRequest
 
 class RetrofitAuthApiTest {
     private val server = MockWebServer().apply { start() }
@@ -107,5 +109,163 @@ class RetrofitAuthApiTest {
         assertEquals("next", history.nextCursor)
         assertNull(history.items.single().conversationId)
         assertEquals("Shared note", history.items.single().original.text)
+    }
+
+    @Test
+    fun conversationCatchUpInteractionsAndSearchUseMemberScopedWireContracts() = runBlocking {
+        val conversationId = "0193a1b2-0000-7000-8000-000000000040"
+        val messageId = "0193a1b2-0000-7000-8000-000000000041"
+        val interactionId = "0193a1b2-0000-7000-8000-000000000042"
+        val captureId = "0193a1b2-0000-7000-8000-000000000043"
+        server.enqueue(
+            MockResponse().setBody(
+                """{"id":"$conversationId","started_at":"2026-12-07T10:00:00Z",
+                   "last_message_at":"2026-12-07T10:01:00Z","last_seq":4}""".trimIndent(),
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"items":[{"id":"$messageId","conversation_id":"$conversationId","seq":4,
+                   "role":"user","created_at":"2026-12-07T10:01:00Z","text":"Later message",
+                   "capture_id":"$captureId","results":[],"interaction":null}],"next_cursor":null}"""
+                    .trimIndent(),
+            ),
+        )
+        server.enqueue(MockResponse().setBody("""{"items":[],"next_cursor":null}"""))
+        server.enqueue(
+            MockResponse().setBody(
+                """{"id":"$interactionId","conversation_id":"$conversationId",
+                   "type":"clarification","status":"resolved","prompt":"Which trip?",
+                   "options":[],"proposed_action":null,"resolution":null,
+                   "created_at":"2026-12-07T10:00:00Z","expires_at":"2026-12-08T10:00:00Z"}"""
+                    .trimIndent(),
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"items":[{"capture_id":"$captureId","title":"Weekend trip",
+                   "snippet":"Weekend trip to Madrid","score":0.8,
+                   "created_at":"2026-12-07T10:00:00Z",
+                   "record":{"type":"capture","id":"$captureId","title":"Weekend trip"},
+                   "related":[{"type":"capture","id":"$messageId","title":"Planning note"}]}],
+                   "next_cursor":null}""".trimIndent(),
+            ),
+        )
+        val relationshipId = "0193a1b2-0000-7000-8000-000000000045"
+        val relationshipResponse =
+            """{"id":"$relationshipId",
+               "source":{"type":"capture","id":"$captureId","title":"Weekend trip"},
+               "target":{"type":"capture","id":"$messageId","title":"Planning note"},
+               "relation_type":"related_to","rationale":"Both mention the same trip",
+               "confidence":0.97,"provenance":"ai_inferred","model":"test-model",
+               "prompt_version":"v1","status":"accepted","source_seq":3,"target_seq":4,
+               "created_at":"2026-12-07T10:00:00Z",
+               "resolved_at":"2026-12-07T10:02:00Z"}""".trimIndent()
+        server.enqueue(
+            MockResponse().setBody(
+                """{"items":[${relationshipResponse.replace("\n", "")}],"next_cursor":null}""",
+            ),
+        )
+        server.enqueue(MockResponse().setBody(relationshipResponse))
+
+        val conversation = api.currentConversation("access")
+        val messages = api.messages("access", UUID.fromString(conversationId), afterSeq = 3, limit = 50)
+        val interactions = api.interactions("access", status = "pending", limit = 50)
+        val resolved = api.resolveInteraction(
+            "access",
+            UUID.fromString(interactionId),
+            UUID.fromString("0193a1b2-0000-7000-8000-000000000044"),
+            ResolveRequest.Confirm("exact-digest"),
+        )
+        val results = api.search("access", q = "weekend & trip", limit = 10)
+        val suggestions = api.relationshipSuggestions(
+            "access",
+            status = "pending",
+            limit = 50,
+            cursor = "next-page",
+        )
+        val suggestion = api.resolveRelationship(
+            "access",
+            UUID.fromString(relationshipId),
+            decision = RelationshipDecision.ACCEPT,
+        )
+
+        assertEquals(4L, conversation.lastSeq)
+        assertEquals(4L, messages.items.single().seq)
+        assertTrue(interactions.items.isEmpty())
+        assertEquals("resolved", resolved.status.name.lowercase())
+        assertEquals(captureId, results.items.single().captureId.toString())
+        assertEquals("Planning note", results.items.single().related.single().title)
+        assertEquals("accepted", suggestions.items.single().status.name.lowercase())
+        assertEquals("accepted", suggestion.status.name.lowercase())
+
+        val current = server.takeRequest()
+        assertEquals("/api/v1/conversations/current", current.path)
+        assertEquals("Bearer access", current.getHeader("Authorization"))
+        val catchUp = server.takeRequest()
+        assertEquals(
+            "/api/v1/conversations/$conversationId/messages?after_seq=3&limit=50",
+            catchUp.path,
+        )
+        assertEquals("Bearer access", catchUp.getHeader("Authorization"))
+        val inbox = server.takeRequest()
+        assertEquals("/api/v1/interactions?status=pending&limit=50", inbox.path)
+        assertEquals("Bearer access", inbox.getHeader("Authorization"))
+        val resolution = server.takeRequest()
+        assertEquals(
+            "/api/v1/interactions/$interactionId/resolve",
+            resolution.path,
+        )
+        assertEquals(
+            "0193a1b2-0000-7000-8000-000000000044",
+            resolution.getHeader("Idempotency-Key"),
+        )
+        assertEquals("Bearer access", resolution.getHeader("Authorization"))
+        assertEquals(
+            """{"type":"confirm","action_digest":"exact-digest"}""",
+            resolution.body.readUtf8(),
+        )
+        val search = server.takeRequest()
+        assertEquals("GET", search.method)
+        assertEquals("Bearer access", search.getHeader("Authorization"))
+        assertTrue(search.path!!.startsWith("/api/v1/search?"))
+        assertTrue(search.path!!.contains("q=weekend%20%26%20trip"))
+        assertTrue(search.path!!.contains("limit=10"))
+        val relationshipList = server.takeRequest()
+        assertEquals(
+            "/api/v1/knowledge/relationships?status=pending&limit=50&cursor=next-page",
+            relationshipList.path,
+        )
+        assertEquals("Bearer access", relationshipList.getHeader("Authorization"))
+        val relationshipResolve = server.takeRequest()
+        assertEquals(
+            "/api/v1/knowledge/relationships/$relationshipId/resolve",
+            relationshipResolve.path,
+        )
+        assertEquals("Bearer access", relationshipResolve.getHeader("Authorization"))
+        assertEquals("""{"decision":"accept"}""", relationshipResolve.body.readUtf8())
+    }
+
+    @Test
+    fun captureStatusLookupUsesTheAuthenticatedMemberEndpoint() = runBlocking {
+        val captureId = UUID.fromString("0193a1b2-0000-7000-8000-000000000046")
+        server.enqueue(
+            MockResponse().setBody(
+                """{"id":"$captureId","conversation_id":null,"source":"chat_text",
+                   "original":{"text":"A note","url":null,"attachments":[]},"transcript":null,
+                   "status":"processing","visibility":"family","failure":null,
+                   "client_created_at":"2026-12-07T10:00:00Z",
+                   "created_at":"2026-12-07T10:00:00Z","updated_at":"2026-12-07T10:00:00Z"}"""
+                    .trimIndent(),
+            ),
+        )
+
+        val capture = api.getCapture("access", captureId)
+
+        assertEquals(captureId, capture.id)
+        assertEquals("processing", capture.status.name.lowercase())
+        val request = server.takeRequest()
+        assertEquals("/api/v1/captures/$captureId", request.path)
+        assertEquals("Bearer access", request.getHeader("Authorization"))
     }
 }

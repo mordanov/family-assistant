@@ -5,6 +5,8 @@ from pathlib import Path
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+SUPPORTED_EMBEDDING_MODEL = "text-embedding-3-small"
+
 
 class Environment(StrEnum):
     LOCAL = "local"
@@ -37,6 +39,8 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr | None = None
     openai_extraction_model: str | None = None
     openai_transcription_model: str | None = None
+    embeddings_enabled: bool = False
+    openai_embedding_model: str | None = None
 
     enrollment_ttl_seconds: int = 600
     enrollment_poll_interval_seconds: int = 3
@@ -52,6 +56,7 @@ class Settings(BaseSettings):
         "openai_api_key",
         "openai_extraction_model",
         "openai_transcription_model",
+        "openai_embedding_model",
         mode="before",
     )
     @classmethod
@@ -66,6 +71,13 @@ class Settings(BaseSettings):
             raise ValueError(
                 "AI requires an OpenAI key and explicit extraction and transcription models"
             )
+        if self.embeddings_enabled:
+            if self.openai_api_key is None:
+                raise ValueError("Embeddings require an OpenAI key")
+            if self.openai_embedding_model != SUPPORTED_EMBEDDING_MODEL:
+                raise ValueError(
+                    f"Embeddings require the supported model {SUPPORTED_EMBEDDING_MODEL}"
+                )
         if self.environment is Environment.PRODUCTION and self.probe_token is not None:
             raise ValueError("MIVERALTA_PROBE_TOKEN must not be set in production")
         if self.environment in (Environment.STAGING, Environment.PRODUCTION):
