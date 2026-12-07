@@ -108,12 +108,24 @@ or silently route scoped writes through legacy endpoints.
 
 ### Versioned operations
 
-Expose a v1 contract for create, list/search, get, edit, and delete. The
-normalized recipe payload contains title, description, ingredients and
-quantities, instructions, known preparation/cooking time, categories/tags,
-visibility, and source attribution. Unknown fields stay unknown; do not fill
+Expose these v1 routes:
+
+- `POST /api/integrations/miveralta/v1/recipes`
+- `GET /api/integrations/miveralta/v1/recipes?q=&cursor=&limit=`
+- `GET /api/integrations/miveralta/v1/recipes/{recipe_id}`
+- `PATCH /api/integrations/miveralta/v1/recipes/{recipe_id}`
+- `DELETE /api/integrations/miveralta/v1/recipes/{recipe_id}`
+
+Every request uses the service bearer token and `X-Miveralta-Family-ID` and
+`X-Miveralta-Member-ID` UUID headers. Create also uses an `Idempotency-Key`
+header; edit/delete send `If-Match` with the expected integer version. The
+normalized recipe payload contains title, optional description, ingredients
+(`name`, optional `quantity` and `unit`), instruction steps, known
+preparation/cooking minutes, categories/tags, `private`/`family` visibility,
+and optional source URL/attribution. Unknown fields stay unknown; do not fill
 missing ingredients or instructions with generated guesses. Responses contain
-the stable Kitchen recipe ID, version, visibility, and canonical Kitchen URL.
+`recipe_id`, `version`, `visibility`, and `canonical_url`. A missing or
+inaccessible recipe returns the same 404 response.
 
 Create requires a caller-generated idempotency key and payload fingerprint:
 same key and same payload returns the original recipe/result; same key with a
@@ -176,11 +188,18 @@ draft; authorization changes do not leave stale references.
 
 Add a service-authenticated v1 get-or-create operation keyed by the exact
 `(TMDB media type, TMDB ID)` pair, where TMDB media type is `movie` or `tv`.
-Use a dedicated service credential, not an end-user JWT. Validate the TMDB
-metadata and map it to the existing catalog categories/types; persist the
-Assistant integration as the origin and retain the initiating member when
-available. Return the canonical internal media ID, whether it was created or
-already existed, and a canonical authenticated URL.
+Use a dedicated service credential, not an end-user JWT:
+
+- `GET /api/integrations/miveralta/v1/media/tmdb/{tmdb_type}/{tmdb_id}`
+- `POST /api/integrations/miveralta/v1/media` with `Idempotency-Key`.
+
+The create request contains `tmdb_id`, `tmdb_type`, the selected catalog
+category, and optional cartoon subtype. Catalog retrieves trusted metadata
+using its own TMDB credentials rather than trusting client-supplied titles or
+posters. Persist the Assistant integration as the origin and retain the
+initiating member in audit metadata when available. Return `media_id`,
+`created`, and the canonical authenticated URL. The GET returns that result
+for one match, 404 when absent, and 409 when legacy data is ambiguous.
 
 Enforce identity atomically with a normalized provider-identity record and a
 database uniqueness guard. Serialize first-time resolution for the same key;
