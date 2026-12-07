@@ -63,7 +63,7 @@ data class Failure(val code: String, val message: String, val retryable: Boolean
 @Serializable
 data class Capture(
     val id: UUID,
-    val conversationId: UUID,
+    val conversationId: UUID?,
     val source: CaptureSource,
     val original: CaptureOriginal,
     val transcript: String? = null,

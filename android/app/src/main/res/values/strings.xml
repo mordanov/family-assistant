@@ -20,11 +20,9 @@
     <string name="enroll_cancelled_body">You can start again at any time.</string>
     <string name="enroll_start_again">Start again</string>
 
-    <string name="home_greeting">Hi, %1$s!</string>
-    <string name="home_coming_soon">This phone is connected. The assistant will appear here soon.</string>
 
     <string name="sign_out_title">Sign out?</string>
-    <string name="sign_out_body">This phone will be disconnected. To use the assistant again, you will need a new approval from the administrator.</string>
+    <string name="sign_out_body">This phone will be disconnected and unsent captures will be removed from it. Captures already on the server are kept. You will need a new approval from the administrator to use the assistant again.</string>
 
     <string name="action_sign_out">Sign out</string>
     <string name="action_cancel">Cancel</string>
@@ -34,4 +32,42 @@
     <string name="error_network">Can\'t reach the server. Check the connection and try again.</string>
     <string name="error_rate_limited">Too many attempts. Wait a few minutes and try again.</string>
     <string name="error_server">Something went wrong on the server. Try again later.</string>
+    <string name="capture_note">Text note</string>
+    <string name="capture_send">Send</string>
+    <string name="capture_history">Capture history</string>
+    <string name="capture_refresh">Refresh</string>
+    <string name="capture_more">Load more</string>
+    <string name="capture_loading">Loading history…</string>
+    <string name="capture_history_unavailable">Server history is unavailable. Showing captures stored on this device.</string>
+    <string name="capture_history_empty">No captures yet.</string>
+    <string name="capture_preparing">Saving on this device…</string>
+    <string name="capture_saved_locally">Saved on this device. It will send when connected.</string>
+    <string name="capture_queued">Waiting to send</string>
+    <string name="capture_uploading">Sending…</string>
+    <string name="capture_uploaded">Received by server</string>
+    <string name="capture_failed">Not sent</string>
+    <string name="capture_retry">Retry</string>
+    <string name="capture_unsupported">Unsupported file. Choose M4A, JPEG, PNG, WebP, PDF, or UTF-8 text.</string>
+    <string name="capture_too_large">Each attachment must be at most 25 MiB.</string>
+    <string name="capture_too_many">Share up to 10 files at a time.</string>
+    <string name="capture_invalid">Add content, and keep text to 20,000 characters and links to 2,083 characters.</string>
+    <string name="capture_unreadable">Could not save the capture. Check available storage or share the file again.</string>
+    <string name="capture_send_failed">Could not send this capture.</string>
+    <string name="capture_record_audio">Record audio</string>
+    <string name="capture_stop">Stop</string>
+    <string name="capture_play">Play preview</string>
+    <string name="capture_send_audio">Send recording</string>
+    <string name="capture_audio_error">Could not record or play audio. Try again.</string>
+    <string name="capture_microphone_denied">Microphone access was not granted. You can still send text.</string>
+    <string name="capture_recording">Recording %1$d:%2$02d</string>
+    <string name="capture_share_title">Send to Miveralta Assistant?</string>
+    <string name="capture_file_count">Attachments: %1$d</string>
+    <string name="capture_sign_in_to_share">Enroll this device before sharing to Miveralta Assistant.</string>
+    <string name="capture_audio">Audio recording</string>
+    <string name="capture_link">Shared link</string>
+    <string name="capture_files">Shared files</string>
+    <string name="capture_processing">Processing</string>
+    <string name="capture_processed">Processed</string>
+    <string name="capture_needs_review">Needs review</string>
+    <string name="capture_processing_failed">Processing failed</string>
 </resources>
