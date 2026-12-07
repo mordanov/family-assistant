@@ -95,6 +95,39 @@
 - A validated, unambiguous assistant `shopping.complete` action can move the resolved visible item to purchased; its target receipt prevents replay from affecting another item.
 **Source:** `backend/app/domains/shopping/models.py:22-36`; `backend/app/domains/shopping/service.py:241-325,392-439`; `backend/app/api/v1/member.py:274-332`; `backend/app/domains/capture/actions.py:837-895`.
 
+## Reminder and notification delivery
+
+**Reminder states:** scheduled, completed, dismissed, cancelled\
+**Initial:** scheduled\
+**Transitions:**
+- Creation → scheduled; one-shot and bounded daily/weekly recurrence are validated before persistence.
+- scheduled → completed or dismissed by an owner action.
+- A due occurrence is enqueued once with a stable occurrence key; quiet hours defer queue availability without changing the due instant.
+
+**Delivery states:** pending, sent, suppressed, retrying, failed\
+**Transitions:**
+- Scheduling → pending.
+- A leased worker sends generic data-only FCM concurrently to eligible devices within the bounded send timeout; delivery outcomes and invalid-token changes persist only while the worker still owns the lease.
+- Permission denial → suppressed; retryable provider errors → retrying until the queue attempt limit, then failed; permanent/configuration failures → failed.
+- Quiet-hour ends in a repeated local time resolve to the later valid instant so delivery cannot resume early.
+- Expired worker leases are recovered by the bounded job queue; provider-accepted timeouts may produce at-least-once delivery.
+**Source:** `backend/app/domains/notifications/{service,delivery,models}.py`; `backend/app/api/v1/notifications.py`.
+
+## Assistant recipe draft
+
+**States:** draft, not_saved, saved\
+**Initial:** draft\
+**Transitions:**
+- A safe, bounded public-URL fetch or explicit recipe facts create an owner-private draft; missing ingredients/instructions remain draft and are never invented.
+- Editing an incomplete/unconfirmed draft keeps it draft; exact confirmation freezes the complete payload and selected visibility.
+- Owner editing a saved recipe reopens its private draft while retaining the Kitchen recipe ID/version; the exact confirmation names that target/version.
+- Successful Kitchen create or version-matched edit → saved with the returned ID/version/URL.
+- Missing Kitchen configuration, network failure or rejected edit → not_saved, retaining the exact private payload and prior Kitchen reference for retry.
+- A stale-version edit → not_saved and blocks retry/edit until the owner explicitly requests a current Kitchen refresh. Successful refresh updates the reference version, retains the pending private payload, clears the old confirmation and returns the fetched Kitchen details; unavailable or unauthorized refresh leaves the draft and prior reference unchanged.
+- The refreshed draft can only be sent through a new exact confirmation bound to the returned version; PATCH still uses `If-Match`, so a later concurrent update cannot be overwritten silently.
+- Create retry reuses its stable idempotency key and payload; changing a confirmed payload conflicts rather than mutating the original request.
+**Source:** `backend/app/domains/recipes/{fetch,service,client,models}.py`; `backend/app/domains/capture/actions.py`; `backend/app/api/v1/member.py`.
+
 ## Android enrollment
 
 **States:** EnterName, Waiting, Finished, Approved\
@@ -154,3 +187,18 @@
 - A successful mutation refreshes the server-authoritative list; a failed mutation records the error, refreshes the list, and rethrows the failure.
 - Device owner change cancels in-flight domain reads and clears ideas, trips, tasks, shopping and family-member state.
 **Source:** `android/app/src/main/java/ru/miveralta/assistant/AppViewModel.kt:70-200,296-341,430-480`.
+
+## Android notification and recipe screens
+
+**States:** loading, loaded, unavailable\
+**Initial:** empty and scoped to the current device owner\
+**Transitions:**
+- Opening Notifications loads reminders, preferences and delivery history; each valid notification link is a distinct event, including repeated identical IDs, and requests history filtered by that target while moving its indicator through none/loading/found/not-found.
+- Timezone and quiet-hour edits remain local until saved; push-disabled and permission-denied guidance are shown without disabling the rest of the app.
+- Reminder actions use a fresh idempotency key.
+- Permission denial registers a null token and leaves capture/chat usable; a granted permission registers the FCM token only when Firebase is configured.
+- An opaque `miveralta://notification/{id}` link opens the authenticated, ID-filtered notification history view; the app does not trust a reminder title or ID as authorization.
+- Opening Recipes loads only the current owner's drafts; editing an unconfirmed draft remains local/private until save, and confirmation creates an Inbox action.
+- Retrying a `not_saved` draft refreshes its Kitchen reference/status; an explicit stale-edit refresh displays current Kitchen details beside the preserved draft and requires a fresh exact confirmation before PATCH. Search results are returned by the scoped Kitchen API.
+- Owner change cancels reads and clears notification/recipe state.
+**Source:** `android/app/src/main/java/ru/miveralta/assistant/{AppViewModel.kt,notifications/PushService.kt,ui/NotificationsScreen.kt,ui/RecipeStatusCard.kt}`.

@@ -16,10 +16,12 @@ import org.junit.Test
 import ru.miveralta.assistant.api.model.DeviceInfo
 import ru.miveralta.assistant.api.model.EnrollmentCreateRequest
 import ru.miveralta.assistant.api.model.IdeaCreate
+import ru.miveralta.assistant.api.model.PushDeviceRegistration
 import ru.miveralta.assistant.api.model.PreparationItemPatch
 import ru.miveralta.assistant.api.model.PreparationStatus
 import ru.miveralta.assistant.api.model.RelationshipDecision
 import ru.miveralta.assistant.api.model.ResolveRequest
+import ru.miveralta.assistant.api.model.ReminderAction
 import ru.miveralta.assistant.api.model.ShoppingItemCreate
 import ru.miveralta.assistant.api.model.UnitConflictChoice
 
@@ -80,6 +82,95 @@ class RetrofitAuthApiTest {
         assertEquals("Bearer access", server.takeRequest().getHeader("Authorization"))
         val error = runCatching { api.cancelEnrollment(UUID(0, 1), "poll") }.exceptionOrNull() as ApiException
         assertEquals("session_revoked", error.code)
+    }
+
+    @Test
+    fun reminderActionsAndPermissionRevocationUseScopedMemberRoutes() = runBlocking {
+        val reminderId = UUID.fromString("0193a1b2-0000-7000-8000-000000000030")
+        val snooze = java.time.Instant.parse("2026-12-07T10:15:00Z")
+        server.enqueue(
+            MockResponse().setBody(
+                """{"id":"$reminderId","title":"Take vitamins","due_at":"2026-12-07T10:15:00Z",
+                   "timezone":"Europe/Madrid","recipient_type":"member","recipient_member_id":"00000000-0000-0000-0000-000000000001",
+                   "status":"scheduled"}""".trimIndent(),
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody("""{"permission":"denied","status":"disabled"}"""),
+        )
+
+        api.actOnReminder(
+            "access",
+            reminderId,
+            UUID.fromString("0193a1b2-0000-7000-8000-000000000031"),
+            ReminderAction(action = "snooze", snoozeUntil = snooze),
+        )
+        api.registerPushDevice("access", PushDeviceRegistration(permission = "denied"))
+
+        val action = server.takeRequest()
+        assertEquals("/api/v1/reminders/$reminderId/actions", action.path)
+        assertEquals("Bearer access", action.getHeader("Authorization"))
+        assertEquals("0193a1b2-0000-7000-8000-000000000031", action.getHeader("Idempotency-Key"))
+        assertTrue(action.body.readUtf8().contains("\"snooze_until\":\"2026-12-07T10:15:00Z\""))
+        val registration = server.takeRequest()
+        assertEquals("/api/v1/notifications/device-token", registration.path)
+        assertEquals("Bearer access", registration.getHeader("Authorization"))
+        assertTrue(registration.body.readUtf8().contains("\"permission\":\"denied\""))
+    }
+
+    @Test
+    fun notificationHistoryFiltersByTheOpaqueDeepLinkId() = runBlocking {
+        val notificationId = UUID.fromString("0193a1b2-0000-7000-8000-000000000030")
+        server.enqueue(
+            MockResponse().setBody(
+                """{"items":[{"id":"0193a1b2-0000-7000-8000-000000000031",
+                   "notification_id":"$notificationId",
+                   "reminder_id":"0193a1b2-0000-7000-8000-000000000032",
+                   "title":"Water plants","occurrence_at":"2026-12-07T10:00:00Z",
+                   "status":"sent","failure_code":null,"sent_at":"2026-12-07T10:00:01Z"}],
+                   "next_cursor":null}""".trimIndent(),
+            ),
+        )
+
+        val page = api.notificationHistory("access", notificationId = notificationId)
+
+        assertEquals(notificationId, page.items.single().notificationId)
+        val request = server.takeRequest()
+        assertEquals(
+            "/api/v1/notifications?notification_id=$notificationId&limit=50",
+            request.path,
+        )
+        assertEquals("Bearer access", request.getHeader("Authorization"))
+    }
+
+    @Test
+    fun recipeRefreshReturnsCurrentKitchenDetailsFromTheOwnerScopedRoute() = runBlocking {
+        val draftId = UUID.randomUUID()
+        server.enqueue(
+            MockResponse().setBody(
+                """{"draft":{"id":"$draftId","recipe":{"title":"My private edit",
+                   "ingredients":[{"name":"my ingredient"}],"instructions":["my step"],
+                   "visibility":"private"},"title":"My private edit","source_url":null,
+                   "visibility":"private","status":"draft","missing_fields":[],
+                   "partner_recipe_id":91,"partner_version":5,
+                   "partner_canonical_url":"https://kitchen.example/recipes/91","failure_code":null},
+                   "current_recipe":{"reference":{"recipe_id":91,"version":5,"visibility":"family",
+                   "canonical_url":"https://kitchen.example/recipes/91"},
+                   "recipe":{"title":"Another member's update",
+                   "ingredients":[{"name":"updated ingredient"}],
+                   "instructions":["updated step"],"visibility":"family"}}}""".trimIndent(),
+            ),
+        )
+
+        val result = api.refreshRecipeDraft("access", draftId)
+
+        assertEquals(5, result.draft.partnerVersion)
+        assertEquals("My private edit", result.draft.recipe.title)
+        assertEquals("Another member's update", result.currentRecipe.recipe.title)
+        assertEquals("updated ingredient", result.currentRecipe.recipe.ingredients.single().name)
+        val request = server.takeRequest()
+        assertEquals("/api/v1/recipe-drafts/$draftId/refresh", request.path)
+        assertEquals("Bearer access", request.getHeader("Authorization"))
     }
 
     @Test

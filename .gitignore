@@ -11,10 +11,12 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+android/app/google-services.json
 *.jks
 *.keystore
 .idea/
 .DS_Store
+.worktrees/
 
 # Admin Web
 admin-web/node_modules/

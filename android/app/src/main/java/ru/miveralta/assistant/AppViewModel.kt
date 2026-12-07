@@ -3,6 +3,7 @@ package ru.miveralta.assistant
 import android.app.Application
 import android.content.Intent
 import android.os.Build
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.util.UUID
@@ -23,6 +24,15 @@ import ru.miveralta.assistant.api.model.ResolveRequest
 import ru.miveralta.assistant.api.model.SearchHit
 import ru.miveralta.assistant.api.model.Capture
 import ru.miveralta.assistant.api.AuthApi
+import ru.miveralta.assistant.api.model.KitchenRecipeRef
+import ru.miveralta.assistant.api.model.NotificationHistoryItem
+import ru.miveralta.assistant.api.model.NotificationPreferences
+import ru.miveralta.assistant.api.model.PushDeviceRegistration
+import ru.miveralta.assistant.api.model.Reminder
+import ru.miveralta.assistant.api.model.ReminderAction
+import ru.miveralta.assistant.api.model.RecipeDraft
+import ru.miveralta.assistant.api.model.KitchenRecipeDetails
+import ru.miveralta.assistant.api.model.RecipePayload
 import ru.miveralta.assistant.api.model.FamilyMember
 import ru.miveralta.assistant.api.model.Idea
 import ru.miveralta.assistant.api.model.IdeaCreate
@@ -86,6 +96,58 @@ internal data class ShoppingUiState(
     val error: String? = null,
     val loadingMore: Boolean = false,
 )
+
+internal data class NotificationUiState(
+    val owner: UUID? = null,
+    val reminders: List<Reminder> = emptyList(),
+    val history: List<NotificationHistoryItem> = emptyList(),
+    val preferences: NotificationPreferences? = null,
+    val targetNotificationId: UUID? = null,
+    val historyLoaded: Boolean = false,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+internal enum class NotificationTargetStatus { NONE, LOADING, FOUND, NOT_FOUND }
+
+internal data class NotificationOpenEvent(val notificationId: UUID, val sequence: Long)
+
+internal class NotificationOpenEvents {
+    private var sequence = 0L
+
+    fun next(notificationId: UUID) = NotificationOpenEvent(notificationId, ++sequence)
+}
+
+internal fun notificationTargetStatus(
+    targetId: UUID?,
+    history: List<NotificationHistoryItem>,
+    loading: Boolean,
+    loaded: Boolean = !loading,
+): NotificationTargetStatus = when {
+    targetId == null -> NotificationTargetStatus.NONE
+    loading || !loaded -> NotificationTargetStatus.LOADING
+    history.any { it.notificationId == targetId } -> NotificationTargetStatus.FOUND
+    else -> NotificationTargetStatus.NOT_FOUND
+}
+
+internal data class RecipeUiState(
+    val owner: UUID? = null,
+    val drafts: List<RecipeDraft> = emptyList(),
+    val currentKitchenRecipes: Map<UUID, KitchenRecipeDetails> = emptyMap(),
+    val refreshFailedDrafts: Set<UUID> = emptySet(),
+    val refreshingDrafts: Set<UUID> = emptySet(),
+    val query: String = "",
+    val results: List<KitchenRecipeRef> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+internal fun notificationIdFromIntent(action: String?, uri: Uri?): UUID? {
+    if (action != Intent.ACTION_VIEW || uri?.scheme != "miveralta" || uri.host != "notification") {
+        return null
+    }
+    return uri.pathSegments.lastOrNull()?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+}
 
 /** In-memory screen state for member-scoped domains; the server remains authoritative. */
 internal class FamilyDomainState(
@@ -513,6 +575,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var conversationJob: Job? = null
     private var searchJob: Job? = null
     private var inboxJob: Job? = null
+    private var notificationJob: Job? = null
+    private var recipeJob: Job? = null
     private var conversationOwner: UUID? = null
     private val _conversation = MutableStateFlow(ConversationUiState())
     internal val conversation: StateFlow<ConversationUiState> = _conversation.asStateFlow()
@@ -520,6 +584,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal val search: StateFlow<SearchUiState> = _search.asStateFlow()
     private val _inbox = MutableStateFlow(InboxUiState())
     internal val inbox: StateFlow<InboxUiState> = _inbox.asStateFlow()
+    private val _notifications = MutableStateFlow(NotificationUiState())
+    internal val notifications: StateFlow<NotificationUiState> = _notifications.asStateFlow()
+    private val _recipes = MutableStateFlow(RecipeUiState())
+    internal val recipes: StateFlow<RecipeUiState> = _recipes.asStateFlow()
+    private val notificationOpenEvents = NotificationOpenEvents()
+    private val _notificationOpenEvent = MutableStateFlow<NotificationOpenEvent?>(null)
+    internal val notificationOpenEvent: StateFlow<NotificationOpenEvent?> =
+        _notificationOpenEvent.asStateFlow()
     internal val incomingShare = MutableStateFlow<IncomingShare?>(null)
 
     /** Null means the device is not enrolled; the UI shows enrollment. */
@@ -533,14 +605,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (incomingShare.value?.owner != owner) incomingShare.value = null
                 captures.recover()
                 if (owner != conversationOwner) {
+                    if (conversationOwner != null) _notificationOpenEvent.value = null
                     conversationOwner = owner
                     conversationJob?.cancel()
                     searchJob?.cancel()
                     inboxJob?.cancel()
+                    notificationJob?.cancel()
+                    recipeJob?.cancel()
                     domainState.changeOwner(owner)
                     _conversation.value = ConversationUiState(owner = owner, loading = owner != null)
                     _search.value = SearchUiState()
                     _inbox.value = InboxUiState()
+                    _notifications.value = NotificationUiState(owner = owner)
+                    _recipes.value = RecipeUiState(owner = owner)
                     if (owner != null) restoreConversation(owner)
                 }
             }
@@ -556,6 +633,188 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val owner = session.value?.me?.device?.id ?: return false
         incomingShare.value = IncomingShare(owner, intent)
         return true
+    }
+
+    internal fun receiveNotification(intent: Intent): Boolean {
+        val notificationId = notificationIdFromIntent(intent.action, intent.data)
+        _notificationOpenEvent.value = notificationId?.let(notificationOpenEvents::next)
+        return notificationId != null
+    }
+
+    internal fun refreshNotifications(
+        owner: UUID,
+        notificationId: UUID? = notificationOpenEvent.value?.notificationId,
+    ) {
+        if (session.value?.me?.device?.id != owner) return
+        notificationJob?.cancel()
+        _notifications.value = _notifications.value.copy(
+            owner = owner,
+            targetNotificationId = notificationId,
+            historyLoaded = false,
+            loading = true,
+            error = null,
+        )
+        notificationJob = viewModelScope.launch {
+            try {
+                val data = sessions.authorized(owner) { token ->
+                    Triple(
+                        api.reminders(token).items,
+                        api.notificationHistory(token, notificationId = notificationId).items,
+                        api.notificationPreferences(token),
+                    )
+                }
+                if (_notifications.value.owner == owner) {
+                    _notifications.value = NotificationUiState(
+                        owner = owner,
+                        reminders = data.first,
+                        history = data.second,
+                        preferences = data.third,
+                        targetNotificationId = notificationId,
+                        historyLoaded = true,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_notifications.value.owner == owner) {
+                    _notifications.value = _notifications.value.copy(
+                        loading = false,
+                        historyLoaded = false,
+                        error = e.message ?: e.javaClass.simpleName,
+                    )
+                }
+            }
+        }
+    }
+
+    internal suspend fun actOnReminder(owner: UUID, reminderId: UUID, action: ReminderAction) {
+        if (session.value?.me?.device?.id != owner) return
+        sessions.authorized(owner) {
+            api.actOnReminder(it, reminderId, UUID.randomUUID(), action)
+        }
+        if (session.value?.me?.device?.id == owner) refreshNotifications(owner)
+    }
+
+    internal suspend fun updateNotificationPreferences(
+        owner: UUID,
+        preferences: NotificationPreferences,
+    ) {
+        if (session.value?.me?.device?.id != owner) return
+        sessions.authorized(owner) { api.updateNotificationPreferences(it, preferences) }
+        if (session.value?.me?.device?.id == owner) refreshNotifications(owner)
+    }
+
+    internal suspend fun registerPushDevice(owner: UUID, token: String?, permission: String) {
+        sessions.authorized(owner) {
+            api.registerPushDevice(it, PushDeviceRegistration(token = token, permission = permission))
+        }
+    }
+
+    internal fun refreshRecipes(owner: UUID) {
+        if (session.value?.me?.device?.id != owner) return
+        recipeJob?.cancel()
+        _recipes.value = _recipes.value.copy(owner = owner, loading = true, error = null)
+        recipeJob = viewModelScope.launch {
+            try {
+                val page = sessions.authorized(owner) { api.recipeDrafts(it) }
+                if (_recipes.value.owner == owner) {
+                    _recipes.value = _recipes.value.copy(
+                        drafts = page.items,
+                        loading = false,
+                        error = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_recipes.value.owner == owner) {
+                    _recipes.value = _recipes.value.copy(
+                        loading = false,
+                        error = e.message ?: e.javaClass.simpleName,
+                    )
+                }
+            }
+        }
+    }
+
+    internal suspend fun searchRecipes(owner: UUID, query: String) {
+        if (query.isBlank() || session.value?.me?.device?.id != owner) return
+        try {
+            val page = sessions.authorized(owner) { api.searchRecipes(it, query) }
+            if (_recipes.value.owner == owner) {
+                _recipes.value = _recipes.value.copy(query = query, results = page.items, error = null)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (_recipes.value.owner == owner) {
+                _recipes.value = _recipes.value.copy(
+                    query = query,
+                    error = e.message ?: e.javaClass.simpleName,
+                )
+            }
+            throw e
+        }
+    }
+
+    internal suspend fun updateRecipeDraft(owner: UUID, draftId: UUID, payload: RecipePayload) {
+        if (session.value?.me?.device?.id != owner) return
+        sessions.authorized(owner) { api.updateRecipeDraft(it, draftId, payload) }
+        if (session.value?.me?.device?.id == owner) refreshRecipes(owner)
+    }
+
+    internal suspend fun confirmRecipeDraft(owner: UUID, draftId: UUID) {
+        if (session.value?.me?.device?.id != owner) return
+        sessions.authorized(owner) { api.confirmRecipeDraft(it, draftId) }
+        if (session.value?.me?.device?.id == owner) {
+            refreshRecipes(owner)
+            refreshInbox(owner)
+        }
+    }
+
+    internal suspend fun retryRecipeDraft(owner: UUID, draftId: UUID) {
+        if (session.value?.me?.device?.id != owner) return
+        sessions.authorized(owner) { api.retryRecipeDraft(it, draftId) }
+        if (session.value?.me?.device?.id == owner) refreshRecipes(owner)
+    }
+
+    internal suspend fun refreshRecipeDraft(owner: UUID, draftId: UUID) {
+        if (session.value?.me?.device?.id != owner) return
+        val current = _recipes.value
+        if (current.owner != owner || draftId in current.refreshingDrafts) return
+        _recipes.value = current.copy(
+            refreshingDrafts = current.refreshingDrafts + draftId,
+            refreshFailedDrafts = current.refreshFailedDrafts - draftId,
+        )
+        try {
+            val result = sessions.authorized(owner) { api.refreshRecipeDraft(it, draftId) }
+            if (session.value?.me?.device?.id == owner && _recipes.value.owner == owner) {
+                val refreshed = _recipes.value
+                _recipes.value = refreshed.copy(
+                    drafts = refreshed.drafts.map { if (it.id == draftId) result.draft else it },
+                    currentKitchenRecipes = refreshed.currentKitchenRecipes + (
+                        draftId to result.currentRecipe
+                    ),
+                    refreshFailedDrafts = refreshed.refreshFailedDrafts - draftId,
+                    error = null,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (session.value?.me?.device?.id == owner && _recipes.value.owner == owner) {
+                _recipes.value = _recipes.value.copy(
+                    refreshFailedDrafts = _recipes.value.refreshFailedDrafts + draftId,
+                )
+            }
+            throw e
+        } finally {
+            if (session.value?.me?.device?.id == owner && _recipes.value.owner == owner) {
+                _recipes.value = _recipes.value.copy(
+                    refreshingDrafts = _recipes.value.refreshingDrafts - draftId,
+                )
+            }
+        }
     }
 
     internal fun refreshConversation(owner: UUID) {
@@ -629,6 +888,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         refreshConversation(owner)
         refreshInbox(owner)
+        if (request is ResolveRequest.Confirm && session.value?.me?.device?.id == owner) {
+            refreshRecipes(owner)
+        }
     }
 
     internal fun refreshInbox(owner: UUID) {

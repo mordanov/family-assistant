@@ -19,8 +19,12 @@ async def enqueue(
     dedupe_key: str,
     *,
     max_attempts: int = 3,
+    available_at: datetime | None = None,
 ) -> Job:
     """Insert a job, or return the original job for this dedupe key."""
+    ready_at = available_at or utcnow()
+    if ready_at.tzinfo is None or ready_at.utcoffset() is None:
+        raise ValueError("available_at must be timezone-aware")
     inserted = (
         await db.scalars(
             insert(Job)
@@ -29,7 +33,7 @@ async def enqueue(
                 payload=payload,
                 dedupe_key=dedupe_key,
                 max_attempts=max_attempts,
-                available_at=utcnow(),
+                available_at=ready_at,
             )
             .on_conflict_do_nothing(index_elements=[Job.dedupe_key])
             .returning(Job)
@@ -116,8 +120,18 @@ async def finish(
     return job
 
 
-async def defer(db: AsyncSession, job_id: UUID, token: UUID, now: datetime) -> Job | None:
+async def defer(
+    db: AsyncSession,
+    job_id: UUID,
+    token: UUID,
+    now: datetime,
+    *,
+    available_at: datetime | None = None,
+) -> Job | None:
     """Release a still-owned lease without spending an attempt when processing cannot start."""
+    ready_at = available_at or now + timedelta(seconds=1)
+    if ready_at.tzinfo is None or ready_at.utcoffset() is None or ready_at <= now:
+        raise ValueError("deferred availability must be a future timezone-aware instant")
     return await db.scalar(
         update(Job)
         .where(Job.id == job_id, Job.lease_token == token, Job.lease_until > now)
@@ -125,7 +139,7 @@ async def defer(db: AsyncSession, job_id: UUID, token: UUID, now: datetime) -> J
             status="pending",
             lease_token=None,
             lease_until=None,
-            available_at=now + timedelta(seconds=1),
+            available_at=ready_at,
             attempts=Job.attempts - 1,
         )
         .returning(Job)

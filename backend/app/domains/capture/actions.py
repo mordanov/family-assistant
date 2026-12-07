@@ -6,6 +6,7 @@ from re import search
 from typing import Any, Literal
 from unicodedata import normalize
 from uuid import NAMESPACE_URL, UUID, uuid5
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
@@ -15,15 +16,19 @@ from sqlalchemy.orm import aliased
 from app.api.v1.schemas.assistant import (
     ActionDetail,
     ActionRecord,
+    ActionResult,
     ActionStatus,
     ConfirmResolve,
     DoneResult,
+    FailedResult,
+    Failure,
     ProposedAction,
     RejectResolve,
     Resolution,
 )
 from app.api.v1.schemas.common import RecordRef
 from app.api.v1.schemas.ideas import IdeaCreate
+from app.api.v1.schemas.notifications import ReminderCreate, ReminderRecurrence
 from app.api.v1.schemas.shopping import ShoppingItemCreate
 from app.api.v1.schemas.tasks import TaskAssignmentConfirmation, TaskCreate, TaskPatch
 from app.api.v1.schemas.trips import TripCreate
@@ -43,6 +48,11 @@ from app.domains.ideas import service as idea_service
 from app.domains.identity import audit
 from app.domains.identity.content_access import ContentAccess
 from app.domains.identity.models import ROLE_MEMBER, User
+from app.domains.notifications import service as notification_service
+from app.domains.recipes import service as recipe_service
+from app.domains.recipes.client import KitchenClient
+from app.domains.recipes.contracts import KitchenRecipeCreate
+from app.domains.recipes.models import RecipeDraftRow
 from app.domains.shopping import service as shopping_service
 from app.domains.tasks import service as task_service
 from app.domains.temporal import Resolution as TemporalResolution
@@ -105,23 +115,119 @@ class TaskAssignment(BaseModel):
         )
 
 
+class ReminderConfirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    intent: Literal["reminder.create"] = "reminder.create"
+    policy: Literal["confirm-reminder-v1"] = "confirm-reminder-v1"
+    family: UUID
+    owner: UUID
+    reminder: ReminderCreate
+    locale: Literal["en", "ru"]
+
+    @model_validator(mode="after")
+    def _reminder_is_owner_scoped(self) -> "ReminderConfirmation":
+        if (
+            self.reminder.recipient_type == "member"
+            and self.reminder.recipient_member_id != self.owner
+        ):
+            raise ValueError("private reminders must belong to their authenticated owner")
+        return self
+
+    @property
+    def summary(self) -> str:
+        title = self.reminder.title
+        local_due = self.reminder.due_at.astimezone(ZoneInfo(self.reminder.timezone))
+        recipient = "Just me" if self.reminder.recipient_type == "member" else "Family"
+        if self.locale == "ru":
+            recipient = "Только мне" if recipient == "Just me" else "Семье"
+            return (
+                f"Создать напоминание «{title}» для {recipient} "
+                f"на {local_due:%d.%m.%Y %H:%M} ({self.reminder.timezone})."
+            )
+        return (
+            f"Create reminder “{title}” for {recipient} at "
+            f"{local_due:%Y-%m-%d %H:%M} ({self.reminder.timezone})."
+        )
+
+
+class RecipeConfirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    intent: Literal["recipe.save", "recipe.edit"] = "recipe.save"
+    policy: Literal["confirm-recipe-v1"] = "confirm-recipe-v1"
+    family: UUID
+    owner: UUID
+    draft_id: UUID
+    idempotency_key: UUID
+    recipe: KitchenRecipeCreate
+    locale: Literal["en", "ru"]
+    partner_recipe_id: int | None = None
+    partner_version: int | None = None
+
+    @model_validator(mode="after")
+    def _partner_reference_matches_intent(self) -> "RecipeConfirmation":
+        if (self.partner_recipe_id is None) != (self.partner_version is None):
+            raise ValueError("recipe edit requires both partner ID and version")
+        if (self.intent == "recipe.edit") != (self.partner_recipe_id is not None):
+            raise ValueError("recipe edit intent must match its partner reference")
+        return self
+
+    @property
+    def summary(self) -> str:
+        visibility = "Family" if self.recipe.visibility == "family" else "Private"
+        operation = "Update" if self.intent == "recipe.edit" else "Save"
+        if self.locale == "ru":
+            visibility = (
+                "Семейный доступ" if self.recipe.visibility == "family" else "Личный доступ"
+            )
+            operation = "Обновить" if self.intent == "recipe.edit" else "Сохранить"
+            target = (
+                f" рецепт #{self.partner_recipe_id} (версия {self.partner_version})"
+                if self.partner_recipe_id is not None
+                else " рецепт"
+            )
+            return f"{operation}{target} «{self.recipe.title}» ({visibility}) в Family Kitchen?"
+        target = (
+            f" Kitchen recipe #{self.partner_recipe_id} (version {self.partner_version})"
+            if self.partner_recipe_id is not None
+            else ""
+        )
+        return (
+            f"{operation} “{self.recipe.title}”{target} in Family Kitchen "
+            f"with {visibility} visibility?"
+        )
+
+
 class StaleAction(ApiError):
     def __init__(self) -> None:
         super().__init__(409, ErrorCode.INTERACTION_STALE, "Action no longer matches confirmation")
 
 
-def snapshot(row: PendingInteraction) -> ShareNote | TaskAssignment:
+ActionSnapshot = ShareNote | TaskAssignment | ReminderConfirmation | RecipeConfirmation
+
+
+def snapshot(row: PendingInteraction) -> ActionSnapshot:
     if row.action_snapshot is None:
         raise ValueError("confirmation is missing its action snapshot")
     if row.action_snapshot["intent"] == "task.create":
         return TaskAssignment.model_validate(row.action_snapshot)
+    if row.action_snapshot["intent"] == "reminder.create":
+        return ReminderConfirmation.model_validate(row.action_snapshot)
+    if row.action_snapshot["intent"] in {"recipe.save", "recipe.edit"}:
+        return RecipeConfirmation.model_validate(row.action_snapshot)
     return ShareNote.model_validate(row.action_snapshot)
 
 
 def preview(row: PendingInteraction) -> ProposedAction:
     action = snapshot(row)
+    action_json = (
+        action.model_dump_json(exclude={"partner_recipe_id", "partner_version"})
+        if isinstance(action, RecipeConfirmation) and action.intent == "recipe.save"
+        else action.model_dump_json()
+    )
     digest = sha256(
-        f"{row.id}:{row.conversation_id}:{row.expires_at.isoformat()}:{action.model_dump_json()}".encode()
+        f"{row.id}:{row.conversation_id}:{row.expires_at.isoformat()}:{action_json}".encode()
     ).hexdigest()
     if isinstance(action, ShareNote):
         details = [
@@ -133,7 +239,7 @@ def preview(row: PendingInteraction) -> ProposedAction:
                 else "Your family (was only you)",
             ),
         ]
-    else:
+    elif isinstance(action, TaskAssignment):
         details = [
             ActionDetail(
                 label="Задача" if action.locale == "ru" else "Task",
@@ -183,6 +289,111 @@ def preview(row: PendingInteraction) -> ProposedAction:
                     value="Текущая заметка" if action.locale == "ru" else "Current capture",
                 )
             )
+    elif isinstance(action, ReminderConfirmation):
+        details = [
+            ActionDetail(
+                label="Reminder" if action.locale == "en" else "Напоминание",
+                value=action.reminder.title,
+            ),
+            ActionDetail(
+                label="When" if action.locale == "en" else "Когда",
+                value=action.reminder.due_at.astimezone(
+                    ZoneInfo(action.reminder.timezone)
+                ).strftime("%Y-%m-%d %H:%M")
+                + f" ({action.reminder.timezone})",
+            ),
+            ActionDetail(
+                label="Recipient" if action.locale == "en" else "Получатель",
+                value="Just me" if action.reminder.recipient_type == "member" else "Family",
+            ),
+        ]
+        if action.reminder.recurrence is not None:
+            recurrence = action.reminder.recurrence
+            days = ", ".join(str(day) for day in recurrence.weekdays)
+            details.append(
+                ActionDetail(
+                    label="Repeats" if action.locale == "en" else "Повтор",
+                    value=(
+                        recurrence.frequency
+                        if recurrence.frequency == "daily"
+                        else f"weekly on ISO weekdays {days}"
+                    ),
+                )
+            )
+    else:
+        recipe = action.recipe
+        details = [
+            ActionDetail(label="Recipe" if action.locale == "en" else "Рецепт", value=recipe.title),
+            ActionDetail(
+                label="Visibility" if action.locale == "en" else "Доступ",
+                value="Family" if recipe.visibility == "family" else "Private",
+            ),
+        ]
+        if recipe.description:
+            details.append(
+                ActionDetail(
+                    label="Description" if action.locale == "en" else "Описание",
+                    value=recipe.description,
+                )
+            )
+        details.extend(
+            ActionDetail(
+                label="Ingredient" if action.locale == "en" else "Ингредиент",
+                value=" ".join(
+                    part for part in (item.quantity, item.unit, item.name) if part is not None
+                ),
+            )
+            for item in recipe.ingredients
+        )
+        details.extend(
+            ActionDetail(
+                label=f"Step {index}" if action.locale == "en" else f"Шаг {index}",
+                value=step,
+            )
+            for index, step in enumerate(recipe.instructions, start=1)
+        )
+        if recipe.preparation_minutes is not None:
+            details.append(
+                ActionDetail(
+                    label="Prep minutes" if action.locale == "en" else "Подготовка, мин",
+                    value=str(recipe.preparation_minutes),
+                )
+            )
+        if recipe.cooking_minutes is not None:
+            details.append(
+                ActionDetail(
+                    label="Cook minutes" if action.locale == "en" else "Готовка, мин",
+                    value=str(recipe.cooking_minutes),
+                )
+            )
+        details.extend(
+            ActionDetail(
+                label="Category" if action.locale == "en" else "Категория",
+                value=category,
+            )
+            for category in recipe.categories
+        )
+        if action.intent == "recipe.edit":
+            details.append(
+                ActionDetail(
+                    label="Kitchen recipe" if action.locale == "en" else "Рецепт Kitchen",
+                    value=f"#{action.partner_recipe_id}, version {action.partner_version}",
+                )
+            )
+        if recipe.source_url is not None:
+            details.append(
+                ActionDetail(
+                    label="Source" if action.locale == "en" else "Источник",
+                    value=str(recipe.source_url),
+                )
+            )
+        if recipe.attribution:
+            details.append(
+                ActionDetail(
+                    label="Attribution" if action.locale == "en" else "Авторство",
+                    value=recipe.attribution,
+                )
+            )
     return ProposedAction(
         intent=action.intent,
         summary=action.summary,
@@ -194,10 +405,17 @@ def preview(row: PendingInteraction) -> ProposedAction:
 def record_view(row: PendingInteraction, now: datetime) -> ActionRecord:
     action = snapshot(row)
     status: ActionStatus
-    result = None
+    result: ActionResult | None = None
     if row.status == "resolved" and row.resolution and row.resolution["type"] == "confirmed":
-        status = "succeeded"
-        if isinstance(action, ShareNote):
+        stored_result = row.resolution.get("action_result")
+        if isinstance(stored_result, dict) and stored_result.get("type") == "failed":
+            result = FailedResult.model_validate(stored_result)
+            status = "failed"
+        elif isinstance(stored_result, dict) and stored_result.get("type") == "done":
+            result = DoneResult.model_validate(stored_result)
+            status = "succeeded"
+        elif isinstance(action, ShareNote):
+            status = "succeeded"
             result = DoneResult(
                 type="done",
                 intent=action.intent,
@@ -211,12 +429,39 @@ def record_view(row: PendingInteraction, now: datetime) -> ActionRecord:
                 ),
                 undo_available=False,
             )
-        else:
+        elif isinstance(action, TaskAssignment):
+            status = "succeeded"
             result = DoneResult(
                 type="done",
                 intent=action.intent,
                 summary="Задача назначена." if action.locale == "ru" else "Task assigned.",
                 undo_available=True,
+            )
+        elif isinstance(action, ReminderConfirmation):
+            status = "succeeded"
+            result = DoneResult(
+                type="done",
+                intent=action.intent,
+                summary="Напоминание создано." if action.locale == "ru" else "Reminder scheduled.",
+                undo_available=False,
+            )
+        else:
+            status = "succeeded"
+            result = DoneResult(
+                type="done",
+                intent=action.intent,
+                summary=(
+                    "Updated in Family Kitchen."
+                    if action.intent == "recipe.edit"
+                    else "Saved to Family Kitchen."
+                )
+                if action.locale == "en"
+                else (
+                    "Рецепт обновлён в Family Kitchen."
+                    if action.intent == "recipe.edit"
+                    else "Рецепт сохранён в Family Kitchen."
+                ),
+                undo_available=False,
             )
     elif row.status == "resolved":
         status = "rejected"
@@ -377,6 +622,59 @@ async def stage_assignment(
     _audit(db, access, row.id, "confirmation_required", intent=action.intent)
 
 
+async def stage_reminder(
+    db: AsyncSession,
+    access: ContentAccess,
+    message: ConversationMessage,
+    action: ReminderConfirmation,
+    now: datetime,
+    expires_at: datetime,
+) -> None:
+    if action.family != access.family_id or action.owner != access.member_id:
+        raise ApiError(404, ErrorCode.NOT_FOUND, "Not found")
+    row = PendingInteraction(
+        id=uuid7(),
+        conversation_id=message.conversation_id,
+        message_id=message.id,
+        type="confirmation",
+        status="pending",
+        prompt=action.summary,
+        options=[],
+        action_snapshot=action.model_dump(mode="json"),
+        created_at=now,
+        expires_at=expires_at,
+    )
+    db.add(row)
+    _audit(db, access, row.id, "confirmation_required", intent=action.intent)
+
+
+async def stage_recipe(
+    db: AsyncSession,
+    access: ContentAccess,
+    message: ConversationMessage,
+    action: RecipeConfirmation,
+    now: datetime,
+    expires_at: datetime,
+) -> PendingInteraction:
+    if action.family != access.family_id or action.owner != access.member_id:
+        raise ApiError(404, ErrorCode.NOT_FOUND, "Not found")
+    row = PendingInteraction(
+        id=uuid7(),
+        conversation_id=message.conversation_id,
+        message_id=message.id,
+        type="confirmation",
+        status="pending",
+        prompt=action.summary,
+        options=[],
+        action_snapshot=action.model_dump(mode="json"),
+        created_at=now,
+        expires_at=expires_at,
+    )
+    db.add(row)
+    _audit(db, access, row.id, "confirmation_required", intent=action.intent)
+    return row
+
+
 async def lock_target(
     db: AsyncSession, access: ContentAccess, row: PendingInteraction
 ) -> CaptureRow | None:
@@ -385,6 +683,46 @@ async def lock_target(
         if action.family != access.family_id or action.owner != access.member_id:
             return None
         return None
+    if isinstance(action, ReminderConfirmation):
+        if action.family != access.family_id or action.owner != access.member_id:
+            return None
+        target_id = action.reminder.source_capture_id
+        if target_id is None:
+            return None
+        return await db.scalar(
+            select(CaptureRow)
+            .where(
+                CaptureRow.id == target_id,
+                CaptureRow.conversation_id == row.conversation_id,
+                CaptureRow.family_id == access.family_id,
+                CaptureRow.owner_id == access.member_id,
+            )
+            .with_for_update(of=CaptureRow)
+        )
+    if isinstance(action, RecipeConfirmation):
+        if action.family != access.family_id or action.owner != access.member_id:
+            return None
+        draft = await db.scalar(
+            select(RecipeDraftRow)
+            .where(
+                RecipeDraftRow.id == action.draft_id,
+                RecipeDraftRow.family_id == access.family_id,
+                RecipeDraftRow.owner_id == access.member_id,
+            )
+            .with_for_update()
+        )
+        if draft is None or draft.source_capture_id is None:
+            return None
+        return await db.scalar(
+            select(CaptureRow)
+            .where(
+                CaptureRow.id == draft.source_capture_id,
+                CaptureRow.conversation_id == row.conversation_id,
+                CaptureRow.family_id == access.family_id,
+                CaptureRow.owner_id == access.member_id,
+            )
+            .with_for_update(of=CaptureRow)
+        )
     if action.family != access.family_id or action.owner != access.member_id:
         return None
     return await db.scalar(
@@ -409,6 +747,7 @@ async def decide(
     now: datetime,
     *,
     superseded: bool = False,
+    kitchen_client: KitchenClient | None = None,
 ) -> Resolution:
     action = snapshot(row)
     if isinstance(request, RejectResolve):
@@ -418,6 +757,7 @@ async def decide(
         request.action_digest, preview(row).action_digest
     ):
         raise ApiError(409, ErrorCode.INTERACTION_STALE, "Action no longer matches confirmation")
+    action_result: DoneResult | FailedResult | None = None
     if isinstance(action, ShareNote):
         if (
             superseded
@@ -433,7 +773,7 @@ async def decide(
             raise StaleAction()
         note.visibility = action.after
         note.updated_at = now
-    else:
+    elif isinstance(action, TaskAssignment):
         if action.family != access.family_id or action.owner != access.member_id:
             raise StaleAction()
         await task_service.create(
@@ -449,9 +789,81 @@ async def decide(
                 }
             ),
         )
+    elif isinstance(action, ReminderConfirmation):
+        if (
+            action.family != access.family_id
+            or action.owner != access.member_id
+            or superseded
+            or (
+                action.reminder.source_capture_id is not None
+                and (note is None or note.id != action.reminder.source_capture_id)
+            )
+        ):
+            raise StaleAction()
+        await notification_service.create_reminder(db, access, action.reminder)
+        action_result = None
+    else:
+        if (
+            action.family != access.family_id
+            or action.owner != access.member_id
+            or (superseded and note is not None)
+        ):
+            raise StaleAction()
+        if action.intent == "recipe.edit":
+            if action.partner_recipe_id is None or action.partner_version is None:
+                raise StaleAction()
+            draft = await recipe_service.edit_saved_draft(
+                db,
+                access,
+                action.draft_id,
+                action.recipe,
+                partner_recipe_id=action.partner_recipe_id,
+                partner_version=action.partner_version,
+                client=kitchen_client,
+            )
+        else:
+            draft = await recipe_service.save_draft(
+                db, access, action.draft_id, action.recipe, client=kitchen_client
+            )
+        if draft.status == "saved":
+            action_result = DoneResult(
+                type="done",
+                intent=action.intent,
+                summary=(
+                    "Updated in Family Kitchen."
+                    if action.intent == "recipe.edit"
+                    else "Saved to Family Kitchen."
+                )
+                if action.locale == "en"
+                else (
+                    "Рецепт обновлён в Family Kitchen."
+                    if action.intent == "recipe.edit"
+                    else "Рецепт сохранён в Family Kitchen."
+                ),
+                undo_available=False,
+            )
+        else:
+            action_result = FailedResult(
+                type="failed",
+                intent=action.intent,
+                summary="Not saved.",
+                failure=Failure(
+                    code=draft.failure_code or "kitchen_unavailable",
+                    message=(
+                        "Not saved. Retry when Family Kitchen is available."
+                        if draft.failure_code != "version_conflict"
+                        else "Not saved. Refresh the recipe before retrying."
+                    ),
+                    retryable=draft.failure_code
+                    not in {"version_conflict", "kitchen_unauthorized", "kitchen_rejected"},
+                ),
+            )
     _audit(db, access, row.id, "confirmed", key, action.intent)
-    _audit(db, access, row.id, "succeeded", key, action.intent)
-    return Resolution(type="confirmed", resolved_at=now)
+    if isinstance(action_result, FailedResult):
+        _audit(db, access, row.id, "failed", key, action.intent)
+    else:
+        _audit(db, access, row.id, "succeeded", key, action.intent)
+    return Resolution(type="confirmed", resolved_at=now, action_result=action_result)
 
 
 def audit_cancellation(
@@ -538,6 +950,8 @@ async def execute_domain_intents(
         "task.complete",
         "shopping.add",
         "shopping.complete",
+        "reminder.create",
+        "recipe.save",
     }
     relevant = [
         (index, intent) for index, intent in enumerate(intents) if intent.intent in supported
@@ -556,6 +970,8 @@ async def execute_domain_intents(
     russian = bool(search(r"[А-Яа-яЁё]", source.text or ""))
     locale: Literal["en", "ru"] = "ru" if russian else "en"
     assignments: list[TaskAssignment] = []
+    reminder_confirmations: list[ReminderConfirmation] = []
+    recipe_confirmations: list[RecipeConfirmation] = []
     questions: list[str] = []
     summaries: list[str] = []
     fully_executed = len(relevant) == len(intents)
@@ -779,6 +1195,91 @@ async def execute_domain_intents(
             else:
                 await task_service.create(db, access, key, task)
                 summaries.append("Задача добавлена." if russian else "Task saved.")
+        elif intent.intent == "reminder.create":
+            if resolution is None or resolution.kind != "instant" or resolution.instant is None:
+                questions.append(
+                    "Уточните дату и время напоминания."
+                    if russian
+                    else "Could you clarify the reminder date and time?"
+                )
+                fully_executed = False
+                continue
+            recurrence = None
+            if intent.recurrence_frequency is not None:
+                recurrence = ReminderRecurrence(
+                    frequency=intent.recurrence_frequency,
+                    weekdays=intent.recurrence_weekdays or [],
+                )
+            recipient_type = intent.recipient_type or "family"
+            request = ReminderCreate(
+                title=intent.subject,
+                due_at=resolution.instant,
+                timezone=resolution.timezone,
+                recipient_type=recipient_type,
+                recipient_member_id=access.member_id if recipient_type == "member" else None,
+                recurrence=recurrence,
+                source_capture_id=capture.id,
+            )
+            reminder_confirmations.append(
+                ReminderConfirmation(
+                    family=access.family_id,
+                    owner=access.member_id,
+                    reminder=request,
+                    locale=locale,
+                )
+            )
+        elif intent.intent == "recipe.save":
+            title = intent.subject.strip()
+            if not title:
+                questions.append(
+                    "Как называется рецепт?" if russian else "What is the recipe title?"
+                )
+                fully_executed = False
+                continue
+            recipe = KitchenRecipeCreate(
+                title=title,
+                description=intent.detail,
+                ingredients=intent.recipe_ingredients or [],
+                instructions=intent.recipe_instructions or [],
+                preparation_minutes=intent.recipe_prep_minutes,
+                cooking_minutes=intent.recipe_cook_minutes,
+                categories=intent.recipe_categories or [],
+                visibility=intent.visibility or "private",
+                source_url=intent.recipe_source_url,
+                attribution=intent.recipe_attribution,
+            )
+            draft = await recipe_service.create_draft(
+                db,
+                access,
+                recipe,
+                source_capture_id=capture.id,
+                source_url=str(recipe.source_url) if recipe.source_url else None,
+                idempotency_key=key,
+            )
+            incomplete = []
+            if not recipe.ingredients:
+                incomplete.append("ingredients")
+            if not recipe.instructions:
+                incomplete.append("instructions")
+            if incomplete:
+                question = (
+                    "Уточните ингредиенты и шаги приготовления."
+                    if russian
+                    else "Please provide the ingredients and preparation steps."
+                )
+                questions.append(question)
+                fully_executed = False
+                continue
+            recipe_confirmations.append(
+                RecipeConfirmation(
+                    family=access.family_id,
+                    owner=access.member_id,
+                    draft_id=draft.id,
+                    idempotency_key=draft.idempotency_key,
+                    recipe=recipe,
+                    locale=locale,
+                )
+            )
         elif intent.intent == "task.complete":
             target = intent.target or intent.subject
             tasks = await task_service.page(db, access, None, 100)
@@ -905,6 +1406,10 @@ async def execute_domain_intents(
     if questions:
         text = " ".join([*summaries, questions[0]])
         reply = AssistantReply(text, asks=True)
+    elif recipe_confirmations:
+        reply = AssistantReply(" ".join([*summaries, recipe_confirmations[0].summary]))
+    elif reminder_confirmations:
+        reply = AssistantReply(" ".join([*summaries, reminder_confirmations[0].summary]))
     elif assignments:
         reply = AssistantReply(" ".join([*summaries, assignments[0].summary]))
     elif summaries:
@@ -926,7 +1431,41 @@ async def execute_domain_intents(
                 db, capture, "assistant", assignment.summary
             )
             await stage_assignment(db, access, assignment_message, assignment, now, expires_at)
-    return reply, not fully_executed or bool(questions) or bool(assignments), action_outcomes
+    if reminder_confirmations:
+        from app.domains.capture import conversation
+
+        if not questions and not assignments:
+            message.text = reply.text
+            await stage_reminder(db, access, message, reminder_confirmations[0], now, expires_at)
+            additional_reminders = reminder_confirmations[1:]
+        else:
+            additional_reminders = reminder_confirmations
+        for reminder in additional_reminders:
+            reminder_message = await conversation.append(db, capture, "assistant", reminder.summary)
+            await stage_reminder(db, access, reminder_message, reminder, now, expires_at)
+    if recipe_confirmations:
+        from app.domains.capture import conversation
+
+        if not questions and not assignments and not reminder_confirmations:
+            message.text = reply.text
+            await stage_recipe(db, access, message, recipe_confirmations[0], now, expires_at)
+            additional_recipes = recipe_confirmations[1:]
+        else:
+            additional_recipes = recipe_confirmations
+        for recipe_confirmation in additional_recipes:
+            recipe_message = await conversation.append(
+                db, capture, "assistant", recipe_confirmation.summary
+            )
+            await stage_recipe(db, access, recipe_message, recipe_confirmation, now, expires_at)
+    return (
+        reply,
+        not fully_executed
+        or bool(questions)
+        or bool(assignments)
+        or bool(reminder_confirmations)
+        or bool(recipe_confirmations),
+        action_outcomes,
+    )
 
 
 def _audit(

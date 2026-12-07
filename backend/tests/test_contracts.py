@@ -7,8 +7,20 @@ import pytest
 from pydantic import BaseModel, TypeAdapter
 
 from app.api.openapi_export import render_openapi
-from app.api.v1.schemas import admin, assistant, common, ideas, member, shopping, tasks, trips
+from app.api.v1.schemas import (
+    admin,
+    assistant,
+    common,
+    ideas,
+    member,
+    notifications,
+    recipes,
+    shopping,
+    tasks,
+    trips,
+)
 from app.api.v1.schemas.common import Page
+from app.domains.recipes import contracts as recipe_contracts
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
 FIXTURES = sorted((CONTRACTS / "fixtures").glob("*.json"))
@@ -19,7 +31,19 @@ UNIONS: dict[str, Any] = {
 }
 MODELS: dict[str, Any] = {
     name: obj
-    for module in (common, member, admin, assistant, ideas, trips, tasks, shopping)
+    for module in (
+        common,
+        member,
+        admin,
+        assistant,
+        ideas,
+        trips,
+        tasks,
+        shopping,
+        notifications,
+        recipes,
+        recipe_contracts,
+    )
     for name, obj in vars(module).items()
     if isinstance(obj, type) and issubclass(obj, common.ApiModel) and obj is not common.ApiModel
 } | UNIONS

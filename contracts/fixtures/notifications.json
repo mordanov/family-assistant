@@ -1,0 +1,77 @@
+{
+  "flow": "reminder-notification",
+  "side": "member",
+  "steps": [
+    {
+      "name": "reminder listing",
+      "model": "Page<ReminderView>",
+      "json": {
+        "items": [
+          {
+            "id": "0193a1b2-0000-7000-8000-000000000030",
+            "title": "Take vitamins",
+            "due_at": "2026-12-07T10:00:00Z",
+            "timezone": "Europe/Madrid",
+            "recipient_type": "member",
+            "recipient_member_id": "0193a1b2-0000-7000-8000-000000000031",
+            "status": "scheduled"
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "snooze reminder",
+      "model": "ReminderAction",
+      "json": {
+        "action": "snooze",
+        "snooze_until": "2026-12-07T10:15:00Z"
+      }
+    },
+    {
+      "name": "member notification preferences",
+      "model": "NotificationPreferenceView",
+      "json": {
+        "push_enabled": true,
+        "timezone": "Europe/Madrid",
+        "quiet_start": "22:00:00",
+        "quiet_end": "07:00:00"
+      }
+    },
+    {
+      "name": "permission revoked on device",
+      "model": "PushDeviceRegistration",
+      "json": {
+        "token": null,
+        "permission": "denied"
+      }
+    },
+    {
+      "name": "push device disabled",
+      "model": "PushDeviceRegistrationView",
+      "json": {
+        "permission": "denied",
+        "status": "disabled"
+      }
+    },
+    {
+      "name": "generic notification history",
+      "model": "Page<NotificationHistoryItem>",
+      "json": {
+        "items": [
+          {
+            "id": "0193a1b2-0000-7000-8000-000000000032",
+            "notification_id": "0193a1b2-0000-7000-8000-000000000033",
+            "reminder_id": "0193a1b2-0000-7000-8000-000000000030",
+            "title": "Take vitamins",
+            "occurrence_at": "2026-12-07T10:00:00Z",
+            "status": "sent",
+            "failure_code": null,
+            "sent_at": "2026-12-07T10:00:03Z"
+          }
+        ],
+        "next_cursor": null
+      }
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "recipe_id": 91,
+  "version": 5,
+  "visibility": "family",
+  "canonical_url": "https://kitchen.example.test/recipes/91",
+  "title": "Current Kitchen soup",
+  "description": "Updated by another family member.",
+  "ingredients": [
+    {
+      "name": "lentils",
+      "quantity": "2",
+      "unit": "cups"
+    }
+  ],
+  "instructions": [
+    "Simmer until tender."
+  ],
+  "prep_minutes": 10,
+  "cook_minutes": 35,
+  "categories": [
+    "soup"
+  ],
+  "source_url": "https://recipes.example.test/lentils",
+  "attribution": "Family recipe"
+}

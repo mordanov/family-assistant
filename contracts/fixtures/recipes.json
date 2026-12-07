@@ -1,0 +1,157 @@
+{
+  "flow": "private-recipe-workflow",
+  "side": "member",
+  "steps": [
+    {
+      "name": "private recipe draft",
+      "model": "RecipeDraftView",
+      "json": {
+        "id": "0193a1b2-0000-7000-8000-000000000040",
+        "recipe": {
+          "title": "Lentil soup",
+          "description": null,
+          "ingredients": [
+            {
+              "name": "lentils",
+              "quantity": "1",
+              "unit": "cup"
+            }
+          ],
+          "instructions": ["Simmer until tender"],
+          "preparation_minutes": 10,
+          "cooking_minutes": 30,
+          "categories": ["soup"],
+          "visibility": "private",
+          "source_url": "https://recipes.example/lentils",
+          "attribution": "Family recipe"
+        },
+        "title": "Lentil soup",
+        "source_url": "https://recipes.example/lentils",
+        "visibility": "private",
+        "status": "not_saved",
+        "missing_fields": [],
+        "partner_recipe_id": null,
+        "partner_version": null,
+        "partner_canonical_url": null,
+        "failure_code": "kitchen_unavailable"
+      }
+    },
+    {
+      "name": "Kitchen recipe reference",
+      "model": "KitchenRecipeRef",
+      "json": {
+        "recipe_id": 91,
+        "version": 2,
+        "visibility": "private",
+        "canonical_url": "https://kitchen.example/recipes/91"
+      }
+    },
+    {
+      "name": "Kitchen current recipe details",
+      "model": "KitchenRecipeDetails",
+      "json": {
+        "reference": {
+          "recipe_id": 91,
+          "version": 5,
+          "visibility": "family",
+          "canonical_url": "https://kitchen.example/recipes/91"
+        },
+        "recipe": {
+          "title": "Current Kitchen soup",
+          "description": "Updated by another family member.",
+          "ingredients": [
+            {
+              "name": "lentils",
+              "quantity": "2",
+              "unit": "cups"
+            }
+          ],
+          "instructions": ["Simmer until tender."],
+          "preparation_minutes": 10,
+          "cooking_minutes": 35,
+          "categories": ["soup"],
+          "visibility": "family",
+          "source_url": "https://recipes.example/lentils",
+          "attribution": "Family recipe"
+        }
+      }
+    },
+    {
+      "name": "Refresh stale Kitchen edit",
+      "model": "RecipeRefreshView",
+      "json": {
+        "draft": {
+          "id": "0193a1b2-0000-7000-8000-000000000041",
+          "recipe": {
+            "title": "My private edits",
+            "description": null,
+            "ingredients": [
+              {
+                "name": "my ingredient",
+                "quantity": null,
+                "unit": null
+              }
+            ],
+            "instructions": ["my instructions"],
+            "preparation_minutes": null,
+            "cooking_minutes": null,
+            "categories": [],
+            "visibility": "private",
+            "source_url": null,
+            "attribution": null
+          },
+          "title": "My private edits",
+          "source_url": null,
+          "visibility": "private",
+          "status": "draft",
+          "missing_fields": [],
+          "partner_recipe_id": 91,
+          "partner_version": 5,
+          "partner_canonical_url": "https://kitchen.example/recipes/91",
+          "failure_code": null
+        },
+        "current_recipe": {
+          "reference": {
+            "recipe_id": 91,
+            "version": 5,
+            "visibility": "family",
+            "canonical_url": "https://kitchen.example/recipes/91"
+          },
+          "recipe": {
+            "title": "Current Kitchen soup",
+            "description": "Updated by another family member.",
+            "ingredients": [
+              {
+                "name": "lentils",
+                "quantity": "2",
+                "unit": "cups"
+              }
+            ],
+            "instructions": ["Simmer until tender."],
+            "preparation_minutes": 10,
+            "cooking_minutes": 35,
+            "categories": ["soup"],
+            "visibility": "family",
+            "source_url": "https://recipes.example/lentils",
+            "attribution": "Family recipe"
+          }
+        }
+      }
+    },
+    {
+      "name": "Kitchen search result",
+      "model": "Page<KitchenRecipeRef>",
+      "json": {
+        "items": [
+          {
+            "recipe_id": 91,
+            "version": 2,
+            "visibility": "private",
+            "canonical_url": "https://kitchen.example/recipes/91"
+          }
+        ],
+        "next_cursor": null
+      }
+    }
+  ]
+}

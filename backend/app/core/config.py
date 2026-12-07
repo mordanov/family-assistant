@@ -2,7 +2,7 @@ from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import AnyHttpUrl, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 SUPPORTED_EMBEDDING_MODEL = "text-embedding-3-small"
@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     openai_transcription_model: str | None = None
     embeddings_enabled: bool = False
     openai_embedding_model: str | None = None
+    fcm_project_id: str | None = None
+    fcm_access_token: SecretStr | None = None
+    family_kitchen_base_url: AnyHttpUrl | None = None
+    family_kitchen_token: SecretStr | None = None
 
     enrollment_ttl_seconds: int = 600
     enrollment_poll_interval_seconds: int = 3
@@ -57,6 +61,10 @@ class Settings(BaseSettings):
         "openai_extraction_model",
         "openai_transcription_model",
         "openai_embedding_model",
+        "fcm_project_id",
+        "fcm_access_token",
+        "family_kitchen_base_url",
+        "family_kitchen_token",
         mode="before",
     )
     @classmethod
@@ -78,6 +86,16 @@ class Settings(BaseSettings):
                 raise ValueError(
                     f"Embeddings require the supported model {SUPPORTED_EMBEDDING_MODEL}"
                 )
+        if (self.fcm_project_id is None) != (self.fcm_access_token is None):
+            raise ValueError("FCM project ID and access token must be configured together")
+        if (self.family_kitchen_base_url is None) != (self.family_kitchen_token is None):
+            raise ValueError("Kitchen base URL and service token must be configured together")
+        if (
+            self.environment in (Environment.STAGING, Environment.PRODUCTION)
+            and self.family_kitchen_base_url is not None
+            and self.family_kitchen_base_url.scheme != "https"
+        ):
+            raise ValueError("Kitchen integration must use HTTPS outside local/test")
         if self.environment is Environment.PRODUCTION and self.probe_token is not None:
             raise ValueError("MIVERALTA_PROBE_TOKEN must not be set in production")
         if self.environment in (Environment.STAGING, Environment.PRODUCTION):

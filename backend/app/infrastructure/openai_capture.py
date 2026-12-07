@@ -42,6 +42,11 @@ priority and assignee_name only when stated; assigning to another family member 
 confirmation later. For task.complete and shopping.complete, set target to the exact requested
 record name. For shopping.add, use quantity, unit, and category only when stated; do not infer
 units.
+For reminder.create, include an exact temporal_phrase from the current message. Leave recipient_type
+null unless the member explicitly says "just me" (then use "member"); otherwise the confirmation
+defaults to Family. Use only daily or weekly recurrence when explicitly requested. For weekly
+recurrence, list selected weekdays as ISO numbers 1=Monday through 7=Sunday. Ask for clarification
+when the recipient or recurrence is explicitly ambiguous. Never set a member ID.
 Set every intent-specific field irrelevant to the chosen intent to null. Use clarify when a date,
 participant, quantity/unit, or record target is ambiguous. Do not claim that a record was saved or
 changed. Never make a private capture family-visible.

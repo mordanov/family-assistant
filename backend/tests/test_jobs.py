@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import select
 
 from app.domains.jobs.models import Job, OutboxEvent
-from app.domains.jobs.queue import claim, emit, enqueue, finish, recover
+from app.domains.jobs.queue import claim, defer, emit, enqueue, finish, recover
 from app.infrastructure.db import Database
 from tests.conftest import TEST_DATABASE_URL
 
@@ -160,6 +160,31 @@ async def test_enqueue_and_outbox_are_idempotent_and_transactional(database: Dat
         event = (await db.scalars(select(OutboxEvent).where(OutboxEvent.dedupe_key == key))).one()
         assert event.event_type == "sample.created" and event.payload == {"value": 2}
         assert event.published_at is None and event.created_at is not None
+
+
+async def test_enqueue_uses_a_future_available_at_without_early_claim(database: Database) -> None:
+    now = datetime.now(UTC)
+    available_at = now + timedelta(minutes=5)
+    async with database.sessionmaker.begin() as db:
+        job = await enqueue(db, "scheduled", {}, str(uuid4()), available_at=available_at)
+        assert job.available_at == available_at
+        assert await claim(db, "scheduled", now, lease_seconds=30) is None
+        claimed = await claim(db, "scheduled", available_at, lease_seconds=30)
+        assert claimed is not None and claimed.id == job.id
+
+
+async def test_defer_releases_a_lease_until_a_specific_time(database: Database) -> None:
+    now = datetime.now(UTC)
+    available_at = now + timedelta(hours=8)
+    async with database.sessionmaker.begin() as db:
+        job = await enqueue(db, "defer-until", {}, str(uuid4()), available_at=now)
+        claimed = await claim(db, "defer-until", now, lease_seconds=30)
+        assert claimed is not None and claimed.lease_token is not None
+        deferred = await defer(db, job.id, claimed.lease_token, now, available_at=available_at)
+        assert deferred is not None
+        assert deferred.status == "pending"
+        assert deferred.attempts == 0
+        assert deferred.available_at == available_at
 
 
 async def test_concurrent_enqueue_and_emit_keep_one_winner(database: Database) -> None:

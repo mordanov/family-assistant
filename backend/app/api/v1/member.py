@@ -1,6 +1,9 @@
 """Member (Android) API. Routes still calling not_implemented() are contract stubs."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime
+from re import search as re_search
 from typing import Annotated, Literal
 from uuid import UUID, uuid5
 
@@ -56,6 +59,7 @@ from app.api.v1.schemas.member import (
     RefreshRequest,
     UserSummary,
 )
+from app.api.v1.schemas.recipes import RecipeDraftView, RecipeRefreshView
 from app.api.v1.schemas.shopping import (
     ShoppingItem,
     ShoppingItemCreate,
@@ -81,17 +85,45 @@ from app.core.clock import utcnow
 from app.core.errors import ApiError, ErrorCode
 from app.domains.capture import actions, attachments, conversation
 from app.domains.capture import service as captures
+from app.domains.capture.models import CaptureRow
 from app.domains.ideas import service as ideas
 from app.domains.identity import enrollment, models, sessions
 from app.domains.knowledge import embeddings as knowledge_embeddings
 from app.domains.knowledge import relationships as knowledge_relationships
 from app.domains.knowledge import search as knowledge_search
+from app.domains.recipes import service as recipe_service
+from app.domains.recipes.client import (
+    FamilyKitchenClient,
+    KitchenClient,
+    KitchenClientError,
+)
+from app.domains.recipes.contracts import KitchenRecipeCreate, KitchenRecipeRef
 from app.domains.shopping import service as shopping
 from app.domains.tasks import service as tasks
 from app.domains.trips import service as trips
 from app.infrastructure.openai_capture import OpenAIEmbedding
 
 router = APIRouter(prefix="/api/v1", responses=ERROR_RESPONSES)
+
+
+@asynccontextmanager
+async def _kitchen_client(
+    request: Request, settings: AppSettings
+) -> AsyncIterator[KitchenClient | None]:
+    injected = getattr(request.app.state, "kitchen_client", None)
+    if injected is not None:
+        yield injected
+        return
+    if settings.family_kitchen_base_url is None or settings.family_kitchen_token is None:
+        yield None
+        return
+    async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
+        yield FamilyKitchenClient(
+            str(settings.family_kitchen_base_url),
+            settings.family_kitchen_token.get_secret_value(),
+            client,
+        )
+
 
 # --- Family domains --------------------------------------------------------------------------
 
@@ -753,6 +785,127 @@ async def get_interaction(
     )
 
 
+@router.get("/recipe-drafts", tags=["recipes"], response_model=Page[RecipeDraftView])
+async def list_recipe_drafts(
+    access: MemberContent,
+    db: DbSession,
+    cursor: Cursor = None,
+    limit: Limit = 50,
+) -> Page[RecipeDraftView]:
+    return await recipe_service.list_drafts(db, access, decode_cursor(cursor), limit)
+
+
+@router.get("/recipe-drafts/{draft_id}", tags=["recipes"], response_model=RecipeDraftView)
+async def get_recipe_draft(draft_id: UUID, access: MemberContent, db: DbSession) -> RecipeDraftView:
+    return await recipe_service.get_draft(db, access, draft_id)
+
+
+@router.patch("/recipe-drafts/{draft_id}", tags=["recipes"], response_model=RecipeDraftView)
+async def update_recipe_draft(
+    draft_id: UUID,
+    body: KitchenRecipeCreate,
+    access: MemberContent,
+    db: DbSession,
+) -> RecipeDraftView:
+    result = await recipe_service.update_draft(db, access, draft_id, body)
+    await db.commit()
+    return result
+
+
+@router.post("/recipe-drafts/{draft_id}/confirm", tags=["recipes"], response_model=Interaction)
+async def confirm_recipe_draft(draft_id: UUID, access: MemberContent, db: DbSession) -> Interaction:
+    (
+        payload,
+        key,
+        source_capture_id,
+        partner_recipe_id,
+        partner_version,
+    ) = await recipe_service.confirmation_data(db, access, draft_id)
+    if source_capture_id is None:
+        raise ApiError(409, ErrorCode.CONFLICT, "Recipe draft has no conversation source")
+    capture = await db.scalar(
+        select(CaptureRow).where(
+            CaptureRow.id == source_capture_id,
+            access.owned(CaptureRow.family_id, CaptureRow.visibility, CaptureRow.owner_id),
+        )
+    )
+    if capture is None:
+        raise ApiError(404, ErrorCode.NOT_FOUND, "Not found")
+    locale = "ru" if re_search(r"[А-Яа-яЁё]", capture.text or "") else "en"
+    action = actions.RecipeConfirmation(
+        intent="recipe.edit" if partner_recipe_id is not None else "recipe.save",
+        family=access.family_id,
+        owner=access.member_id,
+        draft_id=draft_id,
+        idempotency_key=key,
+        recipe=payload,
+        locale=locale,
+        partner_recipe_id=partner_recipe_id,
+        partner_version=partner_version,
+    )
+    now = utcnow()
+    message = await conversation.append(db, capture, "assistant", action.summary)
+    interaction = await actions.stage_recipe(
+        db, access, message, action, now, now + conversation.INTERACTION_TTL
+    )
+    await db.commit()
+    return conversation.interaction_view(interaction, now)
+
+
+@router.post(
+    "/recipe-drafts/{draft_id}/refresh",
+    tags=["recipes"],
+    response_model=RecipeRefreshView,
+)
+async def refresh_recipe_draft(
+    draft_id: UUID,
+    access: MemberContent,
+    db: DbSession,
+    request: Request,
+    settings: AppSettings,
+) -> RecipeRefreshView:
+    async with _kitchen_client(request, settings) as client:
+        try:
+            draft, current_recipe = await recipe_service.refresh_saved_draft(
+                db, access, draft_id, client=client
+            )
+        except KitchenClientError:
+            raise ApiError(503, ErrorCode.UNAVAILABLE, "Family Kitchen is unavailable") from None
+    await db.commit()
+    return RecipeRefreshView(draft=draft, current_recipe=current_recipe)
+
+
+@router.post("/recipe-drafts/{draft_id}/retry", tags=["recipes"], response_model=RecipeDraftView)
+async def retry_recipe_draft(
+    draft_id: UUID,
+    access: MemberContent,
+    db: DbSession,
+    request: Request,
+    settings: AppSettings,
+) -> RecipeDraftView:
+    async with _kitchen_client(request, settings) as client:
+        result = await recipe_service.retry_draft(db, access, draft_id, client=client)
+    await db.commit()
+    return result
+
+
+@router.get("/recipes/search", tags=["recipes"], response_model=Page[KitchenRecipeRef])
+async def search_kitchen_recipes(
+    q: Annotated[str, Query(min_length=1, max_length=200)],
+    access: MemberContent,
+    request: Request,
+    settings: AppSettings,
+    cursor: Annotated[str | None, Query(max_length=500)] = None,
+) -> Page[KitchenRecipeRef]:
+    async with _kitchen_client(request, settings) as client:
+        if client is None:
+            raise ApiError(503, ErrorCode.UNAVAILABLE, "Family Kitchen is unavailable")
+        try:
+            return await recipe_service.search_recipes(client, access, q, cursor)
+        except KitchenClientError:
+            raise ApiError(503, ErrorCode.UNAVAILABLE, "Family Kitchen is unavailable") from None
+
+
 @router.post(
     "/interactions/{interaction_id}/resolve", tags=["conversation"], response_model=Interaction
 )
@@ -762,6 +915,8 @@ async def resolve_interaction(
     access: MemberContent,
     idempotency_key: IdempotencyKey,
     db: DbSession,
+    request: Request,
+    settings: AppSettings,
 ) -> Interaction:
     async def submit(thread_id: UUID, answer: str, now: datetime) -> UUID:
         capture, _ = await captures.create(
@@ -778,9 +933,16 @@ async def resolve_interaction(
         return capture.id
 
     try:
-        result = await conversation.resolve(
-            db, access, interaction_id, idempotency_key, body, submit
-        )
+        async with _kitchen_client(request, settings) as client:
+            result = await conversation.resolve(
+                db,
+                access,
+                interaction_id,
+                idempotency_key,
+                body,
+                submit,
+                kitchen_client=client,
+            )
     except actions.StaleAction:
         await db.commit()
         raise

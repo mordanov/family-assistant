@@ -72,6 +72,26 @@ A work item with due-time provenance, priority, status, visibility, optional ass
 _Avoid_: Reminder
 <!-- source: docs/miveralta_assistant_specification_v1.3.md:1362-1368 -->
 
+**Reminder**:
+An owner-created notification intent with an explicit user or family recipient, timezone-aware delivery time, optional bounded daily/weekly recurrence, and completion/dismissal state. A reminder is not a Task; it asks when to notify rather than representing work to do. Each due occurrence has its own delivery outcome.
+_Avoid_: Task
+<!-- source: backend/app/api/v1/schemas/notifications.py; backend/app/domains/notifications/service.py -->
+
+**Recipe draft**:
+An owner-private Assistant copy of explicitly extracted recipe facts, kept in `draft` or `not_saved` until its exact payload and visibility are confirmed. Saved-recipe edits use exact confirmation; a stale-version conflict keeps the private edits until the owner refreshes current Kitchen details and confirms again.
+_Avoid_: Recipe catalog
+<!-- source: backend/app/api/v1/schemas/recipes.py; backend/app/domains/recipes/service.py -->
+
+**Kitchen recipe reference**:
+A family/member-scoped pointer to the Kitchen-owned recipe ID, version and canonical URL; Assistant does not become a second catalog or bypass Kitchen access rules.
+_Avoid_: Local recipe
+<!-- source: backend/app/domains/recipes/contracts.py; backend/app/domains/recipes/client.py -->
+
+**Notification delivery**:
+The outcome for one reminder occurrence, delivered by a leased queue worker using generic data-only FCM and an opaque notification deep link.
+_Avoid_: Reminder text push
+<!-- source: backend/app/domains/notifications/delivery.py; backend/app/api/v1/notifications.py -->
+
 **Shopping list**:
 The single default list for a family; its items and mutations are scoped to the authenticated member's family.
 _Avoid_: Cart
