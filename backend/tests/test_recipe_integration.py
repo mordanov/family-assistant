@@ -282,6 +282,7 @@ async def test_recipe_draft_creation_is_idempotent_for_the_same_capture_action(e
 
 async def test_kitchen_v1_client_uses_scoped_headers_and_stable_idempotency() -> None:
     from app.domains.recipes.client import FamilyKitchenClient
+    from app.domains.recipes.contracts import KitchenRecipeWireRecipe
 
     requests: list[httpx.Request] = []
     recipe_id = 91
@@ -303,6 +304,8 @@ async def test_kitchen_v1_client_uses_scoped_headers_and_stable_idempotency() ->
         title="Lentil soup",
         ingredients=[Ingredient(name="1 cup lentils")],
         instructions=["Simmer"],
+        preparation_minutes=10,
+        cooking_minutes=20,
         visibility="private",
         source_url="https://recipes.example/lentils",
     )
@@ -328,11 +331,17 @@ async def test_kitchen_v1_client_uses_scoped_headers_and_stable_idempotency() ->
         assert request.headers["X-Miveralta-Family-ID"] == str(family_id)
         assert request.headers["X-Miveralta-Member-ID"] == str(member_id)
         assert request.headers["Idempotency-Key"] == str(key)
-        assert request.read() == payload.model_dump_json().encode()
+        wire_payload = json.loads(request.read())
+        assert wire_payload["prep_minutes"] == 10
+        assert wire_payload["cook_minutes"] == 20
+        assert "preparation_minutes" not in wire_payload
+        assert "cooking_minutes" not in wire_payload
+        assert KitchenRecipeWireRecipe.model_validate(wire_payload).prep_minutes == 10
 
 
 async def test_kitchen_v1_edit_uses_patch_and_the_stored_version() -> None:
     from app.domains.recipes.client import FamilyKitchenClient
+    from app.domains.recipes.contracts import KitchenRecipeWireRecipe
 
     requests: list[httpx.Request] = []
     recipe_id, version = 91, 4
@@ -340,6 +349,8 @@ async def test_kitchen_v1_edit_uses_patch_and_the_stored_version() -> None:
         title="Spiced lentil soup",
         ingredients=[Ingredient(name="lentils")],
         instructions=["Simmer"],
+        preparation_minutes=5,
+        cooking_minutes=25,
         visibility="family",
     )
 
@@ -366,7 +377,12 @@ async def test_kitchen_v1_edit_uses_patch_and_the_stored_version() -> None:
     assert request.headers["If-Match"] == "4"
     assert request.headers["X-Miveralta-Family-ID"] == str(family_id)
     assert request.headers["X-Miveralta-Member-ID"] == str(member_id)
-    assert json.loads(request.read()) == payload.model_dump(mode="json")
+    wire_payload = json.loads(request.read())
+    assert wire_payload["prep_minutes"] == 5
+    assert wire_payload["cook_minutes"] == 25
+    assert "preparation_minutes" not in wire_payload
+    assert "cooking_minutes" not in wire_payload
+    assert KitchenRecipeWireRecipe.model_validate(wire_payload).prep_minutes == 5
     assert updated.recipe_id == recipe_id
     assert updated.version == 5
 
@@ -406,6 +422,8 @@ async def test_kitchen_v1_get_returns_scoped_current_recipe_details() -> None:
     assert result.reference.version == 5
     assert result.reference.visibility == "family"
     assert result.recipe.title == "Current Kitchen soup"
+    assert result.recipe.preparation_minutes == 10
+    assert result.recipe.cooking_minutes == 35
     assert result.recipe.ingredients[0].quantity == "2"
     assert result.recipe.instructions == ["Simmer until tender."]
 

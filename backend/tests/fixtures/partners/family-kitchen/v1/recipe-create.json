@@ -9,8 +9,8 @@
     "Rinse the chickpeas.",
     "Dress with lemon and serve."
   ],
-  "preparation_minutes": 10,
-  "cooking_minutes": null,
+  "prep_minutes": 10,
+  "cook_minutes": null,
   "categories": ["main"],
   "visibility": "private",
   "source_url": "https://recipes.example.test/citrus-chickpea-bowl",

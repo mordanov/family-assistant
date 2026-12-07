@@ -1,7 +1,8 @@
+import asyncio
 import json
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 
@@ -131,6 +132,97 @@ async def test_delivery_retry_reuses_stable_notification_id(env: Env) -> None:
     assert sender.calls[0][2] == sender.calls[1][2] == "Reminder"
 
 
+async def test_delivery_fans_out_to_slow_devices_within_one_lease(env: Env) -> None:
+    job_id, delivery_id, registration_id = await _queued_delivery(env)
+    async with env.app.state.db.sessionmaker.begin() as db:
+        registration = await db.get(PushRegistrationRow, registration_id)
+        assert registration is not None
+        member = await db.get(User, registration.member_id)
+        assert member is not None
+        family = await db.get(Family, registration.family_id)
+        assert family is not None
+        for token in ("second-fcm-token", "third-fcm-token"):
+            device = Device(
+                user_id=member.id,
+                name=token,
+                platform="android",
+                app_version="1",
+            )
+            db.add(device)
+            await db.flush()
+            db.add(
+                PushRegistrationRow(
+                    family_id=family.id,
+                    member_id=member.id,
+                    device_id=device.id,
+                    token=token,
+                    permission="granted",
+                )
+            )
+
+    class BarrierSender:
+        def __init__(self) -> None:
+            self.started = 0
+            self.all_started = asyncio.Event()
+
+        async def send(self, token: str, notification_id: UUID, title: str) -> PushResult:
+            self.started += 1
+            if self.started == 3:
+                self.all_started.set()
+            await self.all_started.wait()
+            return PushResult(provider_message_id=token)
+
+    sender = BarrierSender()
+    assert await process_delivery_once(
+        env.app.state.db, sender, now=utcnow(), timeout_seconds=2, lease_seconds=3
+    )
+
+    async with env.app.state.db.sessionmaker() as db:
+        delivery = await db.get(NotificationDeliveryRow, delivery_id)
+        job = await db.get(Job, job_id)
+        assert delivery is not None and delivery.status == "sent"
+        assert job is not None and job.status == "completed"
+    assert sender.started == 3
+
+
+async def test_lost_delivery_lease_does_not_persist_stale_send_result(env: Env) -> None:
+    job_id, delivery_id, _ = await _queued_delivery(env)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class WaitingSender:
+        async def send(self, token: str, notification_id: UUID, title: str) -> PushResult:
+            started.set()
+            await release.wait()
+            return PushResult(provider_message_id="stale-provider-result")
+
+    processing = asyncio.create_task(
+        process_delivery_once(
+            env.app.state.db,
+            WaitingSender(),
+            now=utcnow(),
+            timeout_seconds=2,
+            lease_seconds=10,
+        )
+    )
+    await started.wait()
+    async with env.app.state.db.sessionmaker.begin() as db:
+        job = await db.get(Job, job_id)
+        assert job is not None
+        job.lease_token = uuid4()
+        job.lease_until = utcnow() + timedelta(seconds=10)
+    release.set()
+    assert await processing
+
+    async with env.app.state.db.sessionmaker() as db:
+        delivery = await db.get(NotificationDeliveryRow, delivery_id)
+        job = await db.get(Job, job_id)
+        assert delivery is not None and delivery.status == "pending"
+        assert delivery.sent_at is None
+        assert delivery.provider_message_id is None
+        assert job is not None and job.status == "processing"
+
+
 async def test_delivery_retry_exhaustion_persists_a_terminal_failure(env: Env) -> None:
     job_id, delivery_id, _ = await _queued_delivery(env)
     sender = FakeSender([PushRetryableError("provider_timeout") for _ in range(3)])
@@ -232,3 +324,11 @@ def test_quiet_hours_defer_queue_availability_without_changing_due_instant() -> 
 
     assert due_at == datetime(2026, 12, 8, 22, 30, tzinfo=UTC)
     assert available_at == datetime(2026, 12, 9, 6, 0, tzinfo=UTC)
+
+
+def test_quiet_hours_overlap_ends_at_the_latest_repeated_local_time() -> None:
+    due_at = datetime(2026, 10, 25, 1, 15, tzinfo=UTC)
+
+    available_at = defer_for_quiet_hours(due_at, "Europe/Madrid", time(22, 0), time(2, 30))
+
+    assert available_at == datetime(2026, 10, 25, 1, 30, tzinfo=UTC)

@@ -8,6 +8,7 @@ from app.domains.recipes.contracts import (
     KitchenRecipeCreate,
     KitchenRecipeDetails,
     KitchenRecipeRef,
+    KitchenRecipeWireRecipe,
 )
 
 API_PREFIX = "/api/integrations/miveralta/v1/recipes"
@@ -72,7 +73,7 @@ class FamilyKitchenClient:
             "POST",
             f"{self.base_url}{API_PREFIX}",
             headers=headers,
-            json=payload.model_dump(mode="json"),
+            json=self._recipe_payload(payload),
         )
         return self._recipe_ref(response)
 
@@ -104,7 +105,7 @@ class FamilyKitchenClient:
             "PATCH",
             f"{self.base_url}{API_PREFIX}/{recipe_id}",
             headers=headers,
-            json=payload.model_dump(mode="json"),
+            json=self._recipe_payload(payload),
         )
         return self._recipe_ref(response)
 
@@ -118,18 +119,35 @@ class FamilyKitchenClient:
         )
         try:
             data = response.json()
-            fields = set(KitchenRecipeRef.model_fields) | set(KitchenRecipeCreate.model_fields)
+            fields = set(KitchenRecipeRef.model_fields) | set(KitchenRecipeWireRecipe.model_fields)
             if not isinstance(data, dict) or set(data).difference(fields):
                 raise ValueError("unknown Kitchen recipe detail fields")
             reference = KitchenRecipeRef.model_validate(
                 {field: data[field] for field in KitchenRecipeRef.model_fields if field in data}
             )
-            recipe = KitchenRecipeCreate.model_validate(
-                {field: data[field] for field in KitchenRecipeCreate.model_fields if field in data}
+            wire_recipe = KitchenRecipeWireRecipe.model_validate(
+                {
+                    field: data[field]
+                    for field in KitchenRecipeWireRecipe.model_fields
+                    if field in data
+                }
             )
+            recipe_data = wire_recipe.model_dump(
+                mode="json", exclude={"prep_minutes", "cook_minutes"}
+            )
+            recipe_data["preparation_minutes"] = wire_recipe.prep_minutes
+            recipe_data["cooking_minutes"] = wire_recipe.cook_minutes
+            recipe = KitchenRecipeCreate.model_validate(recipe_data)
             return KitchenRecipeDetails(reference=reference, recipe=recipe)
         except (ValueError, TypeError):
             raise KitchenClientError("invalid_response") from None
+
+    @staticmethod
+    def _recipe_payload(payload: KitchenRecipeCreate) -> dict[str, Any]:
+        data = payload.model_dump(mode="json")
+        data["prep_minutes"] = data.pop("preparation_minutes")
+        data["cook_minutes"] = data.pop("cooking_minutes")
+        return KitchenRecipeWireRecipe.model_validate(data).model_dump(mode="json")
 
     async def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
         try:

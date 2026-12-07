@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.collectAsState
@@ -23,7 +24,9 @@ import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.launch
 import ru.miveralta.assistant.ui.EnrollmentScreen
 import ru.miveralta.assistant.ui.HomeScreen
+import ru.miveralta.assistant.notifications.SessionPushRegistrationAction
 import ru.miveralta.assistant.notifications.pushRegistration
+import ru.miveralta.assistant.notifications.sessionPushRegistrationAction
 
 class MainActivity : ComponentActivity() {
     private val viewModel: AppViewModel by viewModels()
@@ -39,6 +42,28 @@ class MainActivity : ComponentActivity() {
                 Surface {
                     val session by viewModel.session.collectAsState()
                     val current = session
+                    LaunchedEffect(current?.me?.device?.id) {
+                        val permissionGranted =
+                            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                                ContextCompat.checkSelfPermission(
+                                    this@MainActivity,
+                                    Manifest.permission.POST_NOTIFICATIONS,
+                                ) == PackageManager.PERMISSION_GRANTED
+                        when (
+                            sessionPushRegistrationAction(
+                                sessionAvailable = current != null,
+                                permissionGranted = permissionGranted,
+                            )
+                        ) {
+                            SessionPushRegistrationAction.NONE -> Unit
+                            SessionPushRegistrationAction.REGISTER_DENIED -> registerPushDevice(
+                                granted = false,
+                            )
+                            SessionPushRegistrationAction.FETCH_CURRENT_TOKEN -> registerPushDevice(
+                                granted = true,
+                            )
+                        }
+                    }
                     if (current == null) {
                         val controller = remember { viewModel.enrollment() }
                         EnrollmentScreen(controller)

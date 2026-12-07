@@ -155,7 +155,7 @@ def defer_for_quiet_hours(
     if resolved.instant is not None:
         return resolved.instant
     if resolved.alternatives:
-        return min(resolved.alternatives)
+        return max(resolved.alternatives)
     wall = datetime.combine(end_day, quiet_end)
     for minute in range(1, 24 * 60 + 1):
         candidate = (wall + timedelta(minutes=minute)).replace(second=0, microsecond=0)
@@ -163,7 +163,7 @@ def defer_for_quiet_hours(
         if resolved.instant is not None:
             return resolved.instant
         if resolved.alternatives:
-            return min(resolved.alternatives)
+            return max(resolved.alternatives)
     raise ValueError("timezone gap exceeded the supported quiet-hour window")
 
 
@@ -290,7 +290,7 @@ async def _finish_delivery(
     *,
     failure_code: str | None = None,
     retryable: bool = False,
-) -> None:
+) -> Job | None:
     finished = await queue.finish(
         db,
         job.id,
@@ -302,6 +302,7 @@ async def _finish_delivery(
     if failure_code is not None and finished is not None:
         delivery.status = "retrying" if finished.status == "pending" else "failed"
         delivery.failure_code = failure_code
+    return finished
 
 
 async def process_delivery_once(
@@ -377,13 +378,13 @@ async def process_delivery_once(
         )
         notification_id = delivery.notification_id
         if preference is None or not preference.push_enabled:
-            delivery.status, delivery.failure_code = "suppressed", "push_disabled"
-            await queue.finish(db, job.id, lease_token, max(now, utcnow()))
+            settled_job = await queue.finish(db, job.id, lease_token, max(now, utcnow()))
+            if settled_job is not None:
+                delivery.status, delivery.failure_code = "suppressed", "push_disabled"
             await db.commit()
             return True
         if not registrations:
-            delivery.status, delivery.failure_code = "failed", "no_eligible_device"
-            await queue.finish(
+            settled_job = await queue.finish(
                 db,
                 job.id,
                 lease_token,
@@ -391,6 +392,8 @@ async def process_delivery_once(
                 error="no_eligible_device",
                 retryable=False,
             )
+            if settled_job is not None:
+                delivery.status, delivery.failure_code = "failed", "no_eligible_device"
             await db.commit()
             return True
         quiet_end = defer_for_quiet_hours(
@@ -400,14 +403,15 @@ async def process_delivery_once(
             preference.quiet_end,
         )
         if quiet_end > max(now, utcnow()):
-            delivery.status, delivery.failure_code = "pending", None
-            await queue.defer(
+            deferred = await queue.defer(
                 db,
                 job.id,
                 lease_token,
                 max(now, utcnow()),
                 available_at=quiet_end,
             )
+            if deferred is not None:
+                delivery.status, delivery.failure_code = "pending", None
             await db.commit()
             return True
         tokens = [(reg.id, reg.token) for reg in registrations if reg.token is not None]
@@ -418,18 +422,26 @@ async def process_delivery_once(
             (registration_id, PushNotConfigured()) for registration_id, _ in tokens
         ]
     else:
-        outcomes = []
-        for registration_id, token in tokens:
+
+        async def send_one(
+            registration_id: UUID, token: str
+        ) -> tuple[UUID, PushError | PushResult]:
             try:
                 async with asyncio.timeout(timeout_seconds):
                     result = await sender.send(token, notification_id, "Reminder")
-                outcomes.append((registration_id, result))
+                return registration_id, result
             except TimeoutError:
-                outcomes.append((registration_id, PushRetryableError("provider_timeout")))
+                return registration_id, PushRetryableError("provider_timeout")
             except PushError as exc:
-                outcomes.append((registration_id, exc))
+                return registration_id, exc
             except Exception:
-                outcomes.append((registration_id, PushRetryableError("provider_unavailable")))
+                return registration_id, PushRetryableError("provider_unavailable")
+
+        outcomes = list(
+            await asyncio.gather(
+                *(send_one(registration_id, token) for registration_id, token in tokens)
+            )
+        )
 
     accepted = [result for _, result in outcomes if isinstance(result, PushResult)]
     invalid_ids = [
@@ -447,20 +459,16 @@ async def process_delivery_once(
             .with_for_update()
         )
         if delivery is not None:
-            if invalid_ids:
-                await db.execute(
-                    update(PushRegistrationRow)
-                    .where(PushRegistrationRow.id.in_(invalid_ids))
-                    .values(status="disabled", token=None)
-                )
+            finished: Job | None = None
             if accepted:
-                delivery.status = "sent"
-                delivery.failure_code = None
-                delivery.provider_message_id = accepted[0].provider_message_id
-                delivery.sent_at = max(now, utcnow())
-                await queue.finish(db, job.id, lease_token, max(now, utcnow()))
+                finished = await queue.finish(db, job.id, lease_token, max(now, utcnow()))
+                if finished is not None:
+                    delivery.status = "sent"
+                    delivery.failure_code = None
+                    delivery.provider_message_id = accepted[0].provider_message_id
+                    delivery.sent_at = max(now, utcnow())
             elif retryable:
-                await _finish_delivery(
+                finished = await _finish_delivery(
                     db,
                     job,
                     lease_token,
@@ -471,8 +479,14 @@ async def process_delivery_once(
                 )
             else:
                 code = permanent[0].code if permanent else "provider_unavailable"
-                await _finish_delivery(
+                finished = await _finish_delivery(
                     db, job, lease_token, delivery, now, failure_code=code, retryable=False
+                )
+            if finished is not None and invalid_ids:
+                await db.execute(
+                    update(PushRegistrationRow)
+                    .where(PushRegistrationRow.id.in_(invalid_ids))
+                    .values(status="disabled", token=None)
                 )
         await db.commit()
     logger.info(

@@ -107,8 +107,9 @@
 **Delivery states:** pending, sent, suppressed, retrying, failed\
 **Transitions:**
 - Scheduling → pending.
-- A leased worker sends generic data-only FCM and records sent only after provider acceptance.
+- A leased worker sends generic data-only FCM concurrently to eligible devices within the bounded send timeout; delivery outcomes and invalid-token changes persist only while the worker still owns the lease.
 - Permission denial → suppressed; retryable provider errors → retrying until the queue attempt limit, then failed; permanent/configuration failures → failed.
+- Quiet-hour ends in a repeated local time resolve to the later valid instant so delivery cannot resume early.
 - Expired worker leases are recovered by the bounded job queue; provider-accepted timeouts may produce at-least-once delivery.
 **Source:** `backend/app/domains/notifications/{service,delivery,models}.py`; `backend/app/api/v1/notifications.py`.
 

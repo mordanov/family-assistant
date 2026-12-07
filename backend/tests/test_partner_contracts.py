@@ -8,8 +8,8 @@ from pydantic import ValidationError
 
 from app.api.v1.schemas.notifications import NotificationPreferencePatch, ReminderCreate
 from app.domains.recipes.contracts import (
-    KitchenRecipeCreate,
     KitchenRecipeRef,
+    KitchenRecipeWireRecipe,
     MovieSafeAddRequest,
     MovieSafeAddResult,
 )
@@ -45,8 +45,10 @@ def test_notification_preferences_reject_empty_quiet_hour_interval() -> None:
 
 
 def test_partner_fixtures_round_trip_through_strict_contracts() -> None:
-    create = KitchenRecipeCreate.model_validate(_fixture("family-kitchen/v1/recipe-create.json"))
-    assert KitchenRecipeCreate.model_validate_json(create.model_dump_json()) == create
+    create = KitchenRecipeWireRecipe.model_validate(
+        _fixture("family-kitchen/v1/recipe-create.json")
+    )
+    assert KitchenRecipeWireRecipe.model_validate_json(create.model_dump_json()) == create
     result = KitchenRecipeRef.model_validate(_fixture("family-kitchen/v1/recipe-response.json"))
     assert KitchenRecipeRef.model_validate_json(result.model_dump_json()) == result
 

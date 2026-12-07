@@ -6,6 +6,22 @@ import org.junit.Test
 
 class PushRegistrationTest {
     @Test
+    fun restoredSessionFetchesCurrentTokenOnlyWhenPermissionIsGranted() {
+        assertEquals(
+            SessionPushRegistrationAction.FETCH_CURRENT_TOKEN,
+            sessionPushRegistrationAction(sessionAvailable = true, permissionGranted = true),
+        )
+        assertEquals(
+            SessionPushRegistrationAction.NONE,
+            sessionPushRegistrationAction(sessionAvailable = false, permissionGranted = true),
+        )
+        assertEquals(
+            SessionPushRegistrationAction.REGISTER_DENIED,
+            sessionPushRegistrationAction(sessionAvailable = true, permissionGranted = false),
+        )
+    }
+
+    @Test
     fun deniedPermissionErasesTokenAndUnknownPermissionDoesNotClaimDelivery() {
         val denied = pushRegistration(permissionGranted = false, token = "stale-token")
         val unknown = pushRegistration(permissionGranted = true, token = null)

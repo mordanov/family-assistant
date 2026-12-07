@@ -15,8 +15,8 @@
   "instructions": [
     "Simmer until tender."
   ],
-  "preparation_minutes": 10,
-  "cooking_minutes": 35,
+  "prep_minutes": 10,
+  "cook_minutes": 35,
   "categories": [
     "soup"
   ],
