@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,9 +22,27 @@ import ru.miveralta.assistant.api.model.RelationshipSuggestion
 import ru.miveralta.assistant.api.model.ResolveRequest
 import ru.miveralta.assistant.api.model.SearchHit
 import ru.miveralta.assistant.api.model.Capture
+import ru.miveralta.assistant.api.AuthApi
+import ru.miveralta.assistant.api.model.FamilyMember
+import ru.miveralta.assistant.api.model.Idea
+import ru.miveralta.assistant.api.model.IdeaCreate
+import ru.miveralta.assistant.api.model.IdeaPatch
+import ru.miveralta.assistant.api.model.Page
+import ru.miveralta.assistant.api.model.PreparationItemPatch
+import ru.miveralta.assistant.api.model.ShoppingItemCreate
+import ru.miveralta.assistant.api.model.ShoppingItemPatch
+import ru.miveralta.assistant.api.model.ShoppingList
+import ru.miveralta.assistant.api.model.Task
+import ru.miveralta.assistant.api.model.TaskCreate
+import ru.miveralta.assistant.api.model.TaskPatch
+import ru.miveralta.assistant.api.model.Trip
+import ru.miveralta.assistant.api.model.TripCreate
+import ru.miveralta.assistant.api.model.TripDateChange
+import ru.miveralta.assistant.api.model.TripPatch
 import ru.miveralta.assistant.conversation.ConversationSnapshot
 import ru.miveralta.assistant.enrollment.EnrollmentController
 import ru.miveralta.assistant.enrollment.EnrollmentState
+import ru.miveralta.assistant.session.SessionManager
 
 internal data class ConversationUiState(
     val owner: UUID? = null,
@@ -49,11 +68,445 @@ internal data class InboxUiState(
     val unavailable: Boolean = false,
 )
 
+internal enum class DomainLoadState { EMPTY, LOADING, LOADED, UNAVAILABLE }
+
+internal data class DomainListUiState<T>(
+    val owner: UUID? = null,
+    val items: List<T> = emptyList(),
+    val nextCursor: String? = null,
+    val loadState: DomainLoadState = DomainLoadState.EMPTY,
+    val error: String? = null,
+    val loadingMore: Boolean = false,
+)
+
+internal data class ShoppingUiState(
+    val owner: UUID? = null,
+    val list: ShoppingList? = null,
+    val loadState: DomainLoadState = DomainLoadState.EMPTY,
+    val error: String? = null,
+    val loadingMore: Boolean = false,
+)
+
+/** In-memory screen state for member-scoped domains; the server remains authoritative. */
+internal class FamilyDomainState(
+    private val scope: CoroutineScope,
+    private val api: AuthApi,
+    private val sessions: SessionManager,
+) {
+    private var owner: UUID? = null
+    private var ideasJob: Job? = null
+    private var tripsJob: Job? = null
+    private var tasksJob: Job? = null
+    private var shoppingJob: Job? = null
+    private var membersJob: Job? = null
+    private var ideasQuery: String? = null
+    private var tripsQuery: String? = null
+
+    private val _ideas = MutableStateFlow(DomainListUiState<Idea>())
+    val ideas: StateFlow<DomainListUiState<Idea>> = _ideas.asStateFlow()
+    private val _trips = MutableStateFlow(DomainListUiState<Trip>())
+    val trips: StateFlow<DomainListUiState<Trip>> = _trips.asStateFlow()
+    private val _tasks = MutableStateFlow(DomainListUiState<Task>())
+    val tasks: StateFlow<DomainListUiState<Task>> = _tasks.asStateFlow()
+    private val _shopping = MutableStateFlow(ShoppingUiState())
+    val shopping: StateFlow<ShoppingUiState> = _shopping.asStateFlow()
+    private val _familyMembers = MutableStateFlow(DomainListUiState<FamilyMember>())
+    val familyMembers: StateFlow<DomainListUiState<FamilyMember>> = _familyMembers.asStateFlow()
+
+    fun changeOwner(newOwner: UUID?) {
+        if (owner == newOwner) return
+        owner = newOwner
+        ideasQuery = null
+        tripsQuery = null
+        ideasJob?.cancel()
+        tripsJob?.cancel()
+        tasksJob?.cancel()
+        shoppingJob?.cancel()
+        membersJob?.cancel()
+        _ideas.value = DomainListUiState(owner = newOwner)
+        _trips.value = DomainListUiState(owner = newOwner)
+        _tasks.value = DomainListUiState(owner = newOwner)
+        _shopping.value = ShoppingUiState(owner = newOwner)
+        _familyMembers.value = DomainListUiState(owner = newOwner)
+    }
+
+    fun refreshIdeas(
+        owner: UUID,
+        preserveError: Boolean = false,
+        query: String? = ideasQuery,
+    ) {
+        ideasQuery = query
+        ideasJob = loadPage(owner, _ideas, ideasJob, preserveError) { token, cursor ->
+            api.ideas(token, cursor = cursor, query = query)
+        }
+    }
+
+    fun loadMoreIdeas(owner: UUID) {
+        ideasJob = loadMorePage(owner, _ideas, ideasJob) { token, cursor ->
+            api.ideas(token, cursor = cursor, query = ideasQuery)
+        }
+    }
+
+    fun refreshTrips(
+        owner: UUID,
+        preserveError: Boolean = false,
+        query: String? = tripsQuery,
+    ) {
+        tripsQuery = query
+        tripsJob = loadPage(owner, _trips, tripsJob, preserveError) { token, cursor ->
+            api.trips(token, cursor = cursor, query = query)
+        }
+    }
+
+    fun loadMoreTrips(owner: UUID) {
+        tripsJob = loadMorePage(owner, _trips, tripsJob) { token, cursor ->
+            api.trips(token, cursor = cursor, query = tripsQuery)
+        }
+    }
+
+    fun refreshTasks(owner: UUID, preserveError: Boolean = false) {
+        tasksJob = loadPage(owner, _tasks, tasksJob, preserveError) { token, cursor ->
+            api.tasks(token, cursor = cursor)
+        }
+    }
+
+    fun loadMoreTasks(owner: UUID) {
+        tasksJob = loadMorePage(owner, _tasks, tasksJob) { token, cursor ->
+            api.tasks(token, cursor = cursor)
+        }
+    }
+
+    fun refreshShopping(owner: UUID, preserveError: Boolean = false) {
+        if (owner != this.owner) return
+        shoppingJob?.cancel()
+        _shopping.value = _shopping.value.copy(
+            loadState = DomainLoadState.LOADING,
+            error = if (preserveError) _shopping.value.error else null,
+        )
+        shoppingJob = scope.launch {
+            try {
+                val list = sessions.authorized(owner) { api.shoppingList(it) }
+                if (owner == this@FamilyDomainState.owner) {
+                    _shopping.value = _shopping.value.copy(
+                        list = list,
+                        loadState = if (list.items.isEmpty()) {
+                            DomainLoadState.EMPTY
+                        } else {
+                            DomainLoadState.LOADED
+                        },
+                        error = if (preserveError) _shopping.value.error else null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (owner == this@FamilyDomainState.owner) {
+                    _shopping.value = _shopping.value.copy(
+                        loadState = DomainLoadState.UNAVAILABLE,
+                        error = if (preserveError) _shopping.value.error ?: errorText(e) else errorText(e),
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadMoreShopping(owner: UUID) {
+        if (owner != this.owner) return
+        val cursor = _shopping.value.list?.nextCursor ?: return
+        shoppingJob?.cancel()
+        _shopping.value = _shopping.value.copy(loadingMore = true, error = null)
+        shoppingJob = scope.launch {
+            try {
+                val nextPage = sessions.authorized(owner) { api.shoppingList(it, cursor) }
+                if (owner == this@FamilyDomainState.owner) {
+                    val current = _shopping.value.list
+                    val combined = current?.copy(
+                        items = current.items + nextPage.items,
+                        nextCursor = nextPage.nextCursor,
+                    )
+                    _shopping.value = _shopping.value.copy(
+                        list = combined,
+                        loadState = if (combined?.items.isNullOrEmpty()) {
+                            DomainLoadState.EMPTY
+                        } else {
+                            DomainLoadState.LOADED
+                        },
+                        error = null,
+                        loadingMore = false,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (owner == this@FamilyDomainState.owner) {
+                    _shopping.value = _shopping.value.copy(
+                        error = errorText(e),
+                        loadingMore = false,
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshFamilyMembers(owner: UUID, preserveError: Boolean = false) {
+        membersJob = loadList(owner, _familyMembers, membersJob, preserveError) { token ->
+            api.familyMembers(token)
+        }
+    }
+
+    suspend fun getIdea(owner: UUID, ideaId: UUID) =
+        sessions.authorized(owner) { api.getIdea(it, ideaId) }
+
+    suspend fun getTrip(owner: UUID, tripId: UUID) =
+        sessions.authorized(owner) { api.getTrip(it, tripId) }
+
+    suspend fun getTask(owner: UUID, taskId: UUID) =
+        sessions.authorized(owner) { api.getTask(it, taskId) }
+
+    suspend fun tripDateHistory(owner: UUID, tripId: UUID): List<TripDateChange> =
+        sessions.authorized(owner) { api.tripDateHistory(it, tripId) }
+
+    suspend fun createIdea(owner: UUID, key: UUID, body: IdeaCreate) = mutate(
+        owner,
+        { _ideas.value = _ideas.value.copy(error = it) },
+        { keepError -> refreshIdeas(owner, keepError) },
+    ) { api.createIdea(it, key, body) }
+
+    suspend fun updateIdea(owner: UUID, ideaId: UUID, body: IdeaPatch) = mutate(
+        owner,
+        { _ideas.value = _ideas.value.copy(error = it) },
+        { keepError -> refreshIdeas(owner, keepError) },
+    ) { api.updateIdea(it, ideaId, body) }
+
+    suspend fun archiveIdea(owner: UUID, ideaId: UUID) = mutate(
+        owner,
+        { _ideas.value = _ideas.value.copy(error = it) },
+        { keepError -> refreshIdeas(owner, keepError) },
+    ) { api.archiveIdea(it, ideaId) }
+
+    suspend fun createTrip(owner: UUID, key: UUID, body: TripCreate) = mutate(
+        owner,
+        { _trips.value = _trips.value.copy(error = it) },
+        { keepError -> refreshTrips(owner, keepError) },
+    ) { api.createTrip(it, key, body) }
+
+    suspend fun updateTrip(owner: UUID, tripId: UUID, body: TripPatch) = mutate(
+        owner,
+        { _trips.value = _trips.value.copy(error = it) },
+        { keepError -> refreshTrips(owner, keepError) },
+    ) { api.updateTrip(it, tripId, body) }
+
+    suspend fun updateTripPreparationItem(
+        owner: UUID,
+        tripId: UUID,
+        itemId: UUID,
+        body: PreparationItemPatch,
+    ) = mutate(
+        owner,
+        { _trips.value = _trips.value.copy(error = it) },
+        { keepError -> refreshTrips(owner, keepError) },
+    ) { api.updateTripPreparationItem(it, tripId, itemId, body) }
+
+    suspend fun archiveTrip(owner: UUID, tripId: UUID) = mutate(
+        owner,
+        { _trips.value = _trips.value.copy(error = it) },
+        { keepError -> refreshTrips(owner, keepError) },
+    ) { api.archiveTrip(it, tripId) }
+
+    suspend fun createTask(owner: UUID, key: UUID, body: TaskCreate) = mutate(
+        owner,
+        { _tasks.value = _tasks.value.copy(error = it) },
+        { keepError -> refreshTasks(owner, keepError) },
+    ) { api.createTask(it, key, body) }
+
+    suspend fun updateTask(owner: UUID, taskId: UUID, body: TaskPatch) = mutate(
+        owner,
+        { _tasks.value = _tasks.value.copy(error = it) },
+        { keepError -> refreshTasks(owner, keepError) },
+    ) { api.updateTask(it, taskId, body) }
+
+    suspend fun cancelTask(owner: UUID, taskId: UUID) = mutate(
+        owner,
+        { _tasks.value = _tasks.value.copy(error = it) },
+        { keepError -> refreshTasks(owner, keepError) },
+    ) { api.cancelTask(it, taskId) }
+
+    suspend fun addShoppingItem(owner: UUID, key: UUID, body: ShoppingItemCreate) = mutate(
+        owner,
+        { _shopping.value = _shopping.value.copy(error = it) },
+        { keepError -> refreshShopping(owner, keepError) },
+    ) { api.addShoppingItem(it, key, body) }
+
+    suspend fun updateShoppingItem(owner: UUID, itemId: UUID, body: ShoppingItemPatch) = mutate(
+        owner,
+        { _shopping.value = _shopping.value.copy(error = it) },
+        { keepError -> refreshShopping(owner, keepError) },
+    ) { api.updateShoppingItem(it, itemId, body) }
+
+    suspend fun purchaseShoppingItem(owner: UUID, itemId: UUID) = mutate(
+        owner,
+        { _shopping.value = _shopping.value.copy(error = it) },
+        { keepError -> refreshShopping(owner, keepError) },
+    ) { api.purchaseShoppingItem(it, itemId) }
+
+    suspend fun undoShoppingPurchase(owner: UUID, itemId: UUID) = mutate(
+        owner,
+        { _shopping.value = _shopping.value.copy(error = it) },
+        { keepError -> refreshShopping(owner, keepError) },
+    ) { api.undoShoppingPurchase(it, itemId) }
+
+    suspend fun removeShoppingItem(owner: UUID, itemId: UUID) = mutate(
+        owner,
+        { _shopping.value = _shopping.value.copy(error = it) },
+        { keepError -> refreshShopping(owner, keepError) },
+    ) { api.removeShoppingItem(it, itemId) }
+
+    private fun <T> loadList(
+        owner: UUID,
+        state: MutableStateFlow<DomainListUiState<T>>,
+        previousJob: Job?,
+        preserveError: Boolean,
+        request: suspend (String) -> List<T>,
+    ): Job? {
+        if (owner != this.owner) return previousJob
+        previousJob?.cancel()
+        state.value = state.value.copy(
+            loadState = DomainLoadState.LOADING,
+            error = if (preserveError) state.value.error else null,
+        )
+        return scope.launch {
+            try {
+                val items = sessions.authorized(owner) { request(it) }
+                if (owner == this@FamilyDomainState.owner) {
+                    state.value = state.value.copy(
+                        items = items,
+                        loadState = if (items.isEmpty()) DomainLoadState.EMPTY else DomainLoadState.LOADED,
+                        error = if (preserveError) state.value.error else null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (owner == this@FamilyDomainState.owner) {
+                    state.value = state.value.copy(
+                        loadState = DomainLoadState.UNAVAILABLE,
+                        error = if (preserveError) state.value.error ?: errorText(e) else errorText(e),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun <T> loadPage(
+        owner: UUID,
+        state: MutableStateFlow<DomainListUiState<T>>,
+        previousJob: Job?,
+        preserveError: Boolean,
+        request: suspend (String, String?) -> Page<T>,
+    ): Job? {
+        if (owner != this.owner) return previousJob
+        previousJob?.cancel()
+        state.value = state.value.copy(
+            loadState = DomainLoadState.LOADING,
+            nextCursor = null,
+            loadingMore = false,
+            error = if (preserveError) state.value.error else null,
+        )
+        return scope.launch {
+            try {
+                val page = sessions.authorized(owner) { request(it, null) }
+                if (owner == this@FamilyDomainState.owner) {
+                    state.value = state.value.copy(
+                        items = page.items,
+                        nextCursor = page.nextCursor,
+                        loadState = if (page.items.isEmpty()) {
+                            DomainLoadState.EMPTY
+                        } else {
+                            DomainLoadState.LOADED
+                        },
+                        loadingMore = false,
+                        error = if (preserveError) state.value.error else null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (owner == this@FamilyDomainState.owner) {
+                    state.value = state.value.copy(
+                        loadState = DomainLoadState.UNAVAILABLE,
+                        error = if (preserveError) state.value.error ?: errorText(e) else errorText(e),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun <T> loadMorePage(
+        owner: UUID,
+        state: MutableStateFlow<DomainListUiState<T>>,
+        previousJob: Job?,
+        request: suspend (String, String) -> Page<T>,
+    ): Job? {
+        val cursor = state.value.nextCursor ?: return previousJob
+        if (owner != this.owner || state.value.loadingMore) return previousJob
+        previousJob?.cancel()
+        state.value = state.value.copy(loadingMore = true, error = null)
+        return scope.launch {
+            try {
+                val page = sessions.authorized(owner) { request(it, cursor) }
+                if (owner == this@FamilyDomainState.owner) {
+                    state.value = state.value.copy(
+                        items = state.value.items + page.items,
+                        nextCursor = page.nextCursor,
+                        loadState = if (state.value.items.isEmpty() && page.items.isEmpty()) {
+                            DomainLoadState.EMPTY
+                        } else {
+                            DomainLoadState.LOADED
+                        },
+                        loadingMore = false,
+                        error = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (owner == this@FamilyDomainState.owner) {
+                    state.value = state.value.copy(error = errorText(e), loadingMore = false)
+                }
+            }
+        }
+    }
+
+    private suspend fun <T> mutate(
+        owner: UUID,
+        setError: (String?) -> Unit,
+        refresh: (Boolean) -> Unit,
+        request: suspend (String) -> T,
+    ): T {
+        try {
+            val result = sessions.authorized(owner, request)
+            if (owner == this.owner) refresh(false)
+            return result
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (owner == this.owner) {
+                setError(errorText(e))
+                refresh(true)
+            }
+            throw e
+        }
+    }
+
+    private fun errorText(error: Exception) = error.message ?: error.javaClass.simpleName
+}
+
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as AssistantApplication
     private val store = app.store
     private val api = app.api
     private val sessions = app.sessions
+    internal val domainState = FamilyDomainState(viewModelScope, api, sessions)
     internal val captures = app.captures
     private val conversations = app.conversations
     private var controller: EnrollmentController? = null
@@ -84,6 +537,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     conversationJob?.cancel()
                     searchJob?.cancel()
                     inboxJob?.cancel()
+                    domainState.changeOwner(owner)
                     _conversation.value = ConversationUiState(owner = owner, loading = owner != null)
                     _search.value = SearchUiState()
                     _inbox.value = InboxUiState()

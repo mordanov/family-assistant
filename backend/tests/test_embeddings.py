@@ -223,7 +223,8 @@ async def test_embedding_failure_retries_then_completes(env: Env) -> None:
     )
     assert job == [("pending", 1)]
     await env.sql(
-        "UPDATE jobs SET available_at = now() WHERE payload->>'capture_id' = :capture_id "
+        "UPDATE jobs SET available_at = '2000-01-01T00:00:00+00:00' "
+        "WHERE payload->>'capture_id' = :capture_id "
         "AND job_type = 'knowledge.embed'",
         capture_id=capture_id,
     )

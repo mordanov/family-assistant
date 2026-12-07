@@ -42,6 +42,7 @@ from app.api.v1.schemas.assistant import (
     SearchRequest,
 )
 from app.api.v1.schemas.common import ERROR_RESPONSES, Page
+from app.api.v1.schemas.ideas import Idea, IdeaCreate, IdeaPatch
 from app.api.v1.schemas.member import (
     DeviceSession,
     DeviceSummary,
@@ -55,6 +56,21 @@ from app.api.v1.schemas.member import (
     RefreshRequest,
     UserSummary,
 )
+from app.api.v1.schemas.shopping import (
+    ShoppingItem,
+    ShoppingItemCreate,
+    ShoppingItemPatch,
+    ShoppingList,
+)
+from app.api.v1.schemas.tasks import Task, TaskCreate, TaskPatch
+from app.api.v1.schemas.trips import (
+    PreparationItem,
+    PreparationItemPatch,
+    Trip,
+    TripCreate,
+    TripDateChange,
+    TripPatch,
+)
 from app.api.v1.security import (
     Cursor,
     IdempotencyKey,
@@ -65,13 +81,266 @@ from app.core.clock import utcnow
 from app.core.errors import ApiError, ErrorCode
 from app.domains.capture import actions, attachments, conversation
 from app.domains.capture import service as captures
+from app.domains.ideas import service as ideas
 from app.domains.identity import enrollment, models, sessions
 from app.domains.knowledge import embeddings as knowledge_embeddings
 from app.domains.knowledge import relationships as knowledge_relationships
 from app.domains.knowledge import search as knowledge_search
+from app.domains.shopping import service as shopping
+from app.domains.tasks import service as tasks
+from app.domains.trips import service as trips
 from app.infrastructure.openai_capture import OpenAIEmbedding
 
 router = APIRouter(prefix="/api/v1", responses=ERROR_RESPONSES)
+
+# --- Family domains --------------------------------------------------------------------------
+
+
+@router.get("/ideas", tags=["ideas"], response_model=Page[Idea])
+async def list_ideas(
+    access: MemberContent,
+    db: DbSession,
+    cursor: Cursor = None,
+    limit: Limit = 50,
+    q: Annotated[str | None, Query(max_length=160)] = None,
+) -> Page[Idea]:
+    rows = await ideas.page(db, access, decode_cursor(cursor), limit, q)
+    page = rows[:limit]
+    return Page(
+        items=await ideas.views(db, access, page),
+        next_cursor=encode_cursor(page[-1].id) if len(rows) > limit and page else None,
+    )
+
+
+@router.post(
+    "/ideas",
+    tags=["ideas"],
+    status_code=status.HTTP_201_CREATED,
+    response_model=Idea,
+)
+async def create_idea(
+    body: IdeaCreate,
+    access: MemberContent,
+    idempotency_key: IdempotencyKey,
+    db: DbSession,
+    response: Response,
+) -> Idea:
+    idea, replay = await ideas.create(db, access, idempotency_key, body)
+    await db.commit()
+    if replay:
+        response.status_code = status.HTTP_200_OK
+    return idea
+
+
+@router.get("/ideas/{idea_id}", tags=["ideas"], response_model=Idea)
+async def get_idea(idea_id: UUID, access: MemberContent, db: DbSession) -> Idea:
+    return await ideas.view(db, access, await ideas.get(db, access, idea_id))
+
+
+@router.patch("/ideas/{idea_id}", tags=["ideas"], response_model=Idea)
+async def update_idea(idea_id: UUID, body: IdeaPatch, access: MemberContent, db: DbSession) -> Idea:
+    idea = await ideas.update(db, access, idea_id, body)
+    await db.commit()
+    return idea
+
+
+@router.delete("/ideas/{idea_id}", tags=["ideas"], status_code=status.HTTP_204_NO_CONTENT)
+async def archive_idea(idea_id: UUID, access: MemberContent, db: DbSession) -> None:
+    await ideas.archive(db, access, idea_id)
+    await db.commit()
+
+
+@router.get("/trips", tags=["trips"], response_model=Page[Trip])
+async def list_trips(
+    access: MemberContent,
+    db: DbSession,
+    cursor: Cursor = None,
+    limit: Limit = 50,
+    q: Annotated[str | None, Query(max_length=160)] = None,
+) -> Page[Trip]:
+    rows = await trips.page(db, access, decode_cursor(cursor), limit, q)
+    page = rows[:limit]
+    return Page(
+        items=await trips.views(db, access, page),
+        next_cursor=encode_cursor(page[-1].id) if len(rows) > limit and page else None,
+    )
+
+
+@router.post(
+    "/trips",
+    tags=["trips"],
+    status_code=status.HTTP_201_CREATED,
+    response_model=Trip,
+)
+async def create_trip(
+    body: TripCreate,
+    access: MemberContent,
+    idempotency_key: IdempotencyKey,
+    db: DbSession,
+    response: Response,
+) -> Trip:
+    trip, replay = await trips.create(db, access, idempotency_key, body)
+    await db.commit()
+    if replay:
+        response.status_code = status.HTTP_200_OK
+    return trip
+
+
+@router.get("/trips/{trip_id}", tags=["trips"], response_model=Trip)
+async def get_trip(trip_id: UUID, access: MemberContent, db: DbSession) -> Trip:
+    return await trips.view(db, access, await trips.get(db, access, trip_id))
+
+
+@router.patch("/trips/{trip_id}", tags=["trips"], response_model=Trip)
+async def update_trip(trip_id: UUID, body: TripPatch, access: MemberContent, db: DbSession) -> Trip:
+    trip = await trips.update(db, access, trip_id, body)
+    await db.commit()
+    return trip
+
+
+@router.patch(
+    "/trips/{trip_id}/preparation/{item_id}",
+    tags=["trips"],
+    response_model=PreparationItem,
+)
+async def update_trip_preparation_item(
+    trip_id: UUID,
+    item_id: UUID,
+    body: PreparationItemPatch,
+    access: MemberContent,
+    db: DbSession,
+) -> PreparationItem:
+    item = await trips.update_preparation_item(db, access, trip_id, item_id, body)
+    await db.commit()
+    return item
+
+
+@router.delete("/trips/{trip_id}", tags=["trips"], status_code=status.HTTP_204_NO_CONTENT)
+async def archive_trip(trip_id: UUID, access: MemberContent, db: DbSession) -> None:
+    await trips.archive(db, access, trip_id)
+    await db.commit()
+
+
+@router.get("/trips/{trip_id}/history", tags=["trips"], response_model=list[TripDateChange])
+async def trip_date_history(
+    trip_id: UUID, access: MemberContent, db: DbSession
+) -> list[TripDateChange]:
+    return await trips.history(db, access, trip_id)
+
+
+@router.get("/tasks", tags=["tasks"], response_model=Page[Task])
+async def list_tasks(
+    access: MemberContent, db: DbSession, cursor: Cursor = None, limit: Limit = 50
+) -> Page[Task]:
+    rows = await tasks.page(db, access, decode_cursor(cursor), limit)
+    page = rows[:limit]
+    return Page(
+        items=await tasks.views(db, access, page),
+        next_cursor=encode_cursor(page[-1].id) if len(rows) > limit and page else None,
+    )
+
+
+@router.post(
+    "/tasks",
+    tags=["tasks"],
+    status_code=status.HTTP_201_CREATED,
+    response_model=Task,
+)
+async def create_task(
+    body: TaskCreate,
+    access: MemberContent,
+    idempotency_key: IdempotencyKey,
+    db: DbSession,
+    response: Response,
+) -> Task:
+    task, replay = await tasks.create(db, access, idempotency_key, body)
+    await db.commit()
+    if replay:
+        response.status_code = status.HTTP_200_OK
+    return task
+
+
+@router.get("/tasks/{task_id}", tags=["tasks"], response_model=Task)
+async def get_task(task_id: UUID, access: MemberContent, db: DbSession) -> Task:
+    return await tasks.view(db, access, await tasks.get(db, access, task_id))
+
+
+@router.patch("/tasks/{task_id}", tags=["tasks"], response_model=Task)
+async def update_task(task_id: UUID, body: TaskPatch, access: MemberContent, db: DbSession) -> Task:
+    task = await tasks.update(db, access, task_id, body)
+    await db.commit()
+    return task
+
+
+@router.delete("/tasks/{task_id}", tags=["tasks"], status_code=status.HTTP_204_NO_CONTENT)
+async def cancel_task(task_id: UUID, access: MemberContent, db: DbSession) -> None:
+    await tasks.cancel(db, access, task_id)
+    await db.commit()
+
+
+@router.get("/shopping", tags=["shopping"], response_model=ShoppingList)
+async def get_shopping_list(
+    access: MemberContent, db: DbSession, cursor: Cursor = None, limit: Limit = 50
+) -> ShoppingList:
+    items, next_id = await shopping.page_items(db, access, decode_cursor(cursor), limit)
+    return items.model_copy(
+        update={"next_cursor": encode_cursor(next_id) if next_id is not None else None}
+    )
+
+
+@router.post(
+    "/shopping/items",
+    tags=["shopping"],
+    status_code=status.HTTP_201_CREATED,
+    response_model=ShoppingItem,
+    responses={200: {"model": ShoppingItem, "description": "Existing active item."}},
+)
+async def add_shopping_item(
+    body: ShoppingItemCreate,
+    access: MemberContent,
+    idempotency_key: IdempotencyKey,
+    db: DbSession,
+    response: Response,
+) -> ShoppingItem:
+    item, replay = await shopping.add(db, access, idempotency_key, body)
+    await db.commit()
+    if replay:
+        response.status_code = status.HTTP_200_OK
+    return item
+
+
+@router.patch("/shopping/items/{item_id}", tags=["shopping"], response_model=ShoppingItem)
+async def update_shopping_item(
+    item_id: UUID, body: ShoppingItemPatch, access: MemberContent, db: DbSession
+) -> ShoppingItem:
+    item = await shopping.update(db, access, item_id, body)
+    await db.commit()
+    return item
+
+
+@router.post("/shopping/items/{item_id}/purchase", tags=["shopping"], response_model=ShoppingItem)
+async def purchase_shopping_item(
+    item_id: UUID, access: MemberContent, db: DbSession
+) -> ShoppingItem:
+    item = await shopping.purchase(db, access, item_id)
+    await db.commit()
+    return item
+
+
+@router.post("/shopping/items/{item_id}/undo", tags=["shopping"], response_model=ShoppingItem)
+async def undo_shopping_item(item_id: UUID, access: MemberContent, db: DbSession) -> ShoppingItem:
+    item = await shopping.undo(db, access, item_id)
+    await db.commit()
+    return item
+
+
+@router.delete(
+    "/shopping/items/{item_id}", tags=["shopping"], status_code=status.HTTP_204_NO_CONTENT
+)
+async def remove_shopping_item(item_id: UUID, access: MemberContent, db: DbSession) -> None:
+    await shopping.remove(db, access, item_id)
+    await db.commit()
+
 
 # --- Knowledge search ------------------------------------------------------------------------
 

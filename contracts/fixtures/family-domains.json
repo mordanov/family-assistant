@@ -1,0 +1,139 @@
+{
+  "flow": "family-domains",
+  "side": "member",
+  "steps": [
+    {
+      "name": "create family idea",
+      "model": "IdeaCreate",
+      "json": {
+        "title": "Fennel seeds",
+        "description": "Bring them from Russia",
+        "visibility": "family",
+        "tags": ["travel", "russia"],
+        "source_capture_ids": ["0193a1b2-0000-7000-8000-000000000001"],
+        "trip_ids": [],
+        "task_ids": []
+      }
+    },
+    {
+      "name": "family idea with source",
+      "model": "Idea",
+      "json": {
+        "id": "0193a1b2-0000-7000-8000-000000000002",
+        "title": "Fennel seeds",
+        "description": "Bring them from Russia",
+        "visibility": "family",
+        "tags": ["travel", "russia"],
+        "source_captures": [
+          {
+            "type": "capture",
+            "id": "0193a1b2-0000-7000-8000-000000000001",
+            "title": "Bring fennel seeds from Russia",
+            "url": null
+          }
+        ],
+        "trips": [],
+        "tasks": [],
+        "created_at": "2026-12-07T10:00:00Z",
+        "updated_at": "2026-12-07T10:00:00Z"
+      }
+    },
+    {
+      "name": "create trip",
+      "model": "TripCreate",
+      "json": {
+        "destination": "Russia",
+        "start_date": "2027-07-01",
+        "end_date": "2027-07-12",
+        "visibility": "family",
+        "participant_ids": ["0193a1b2-0000-7000-8000-000000000003"],
+        "preparation_items": [{"name": "Pack fennel seeds"}],
+        "idea_ids": ["0193a1b2-0000-7000-8000-000000000002"],
+        "task_ids": [],
+        "source_capture_ids": ["0193a1b2-0000-7000-8000-000000000001"]
+      }
+    },
+    {
+      "name": "trip date history",
+      "model": "TripDateChange",
+      "json": {
+        "id": "0193a1b2-0000-7000-8000-000000000004",
+        "old_start_date": "2027-07-01",
+        "old_end_date": "2027-07-12",
+        "new_start_date": "2027-07-03",
+        "new_end_date": "2027-07-15",
+        "changed_by": "0193a1b2-0000-7000-8000-000000000003",
+        "changed_at": "2026-12-07T10:00:00Z"
+      }
+    },
+    {
+      "name": "task with due date and assignee",
+      "model": "Task",
+      "json": {
+        "id": "0193a1b2-0000-7000-8000-000000000005",
+        "can_edit": true,
+        "can_update_status": true,
+        "title": "Pack fennel seeds",
+        "description": null,
+        "due_date": "2027-06-30",
+        "due_at": "2027-06-30T09:00:00Z",
+        "due_timezone": "Europe/Madrid",
+        "temporal_phrase": "before the trip",
+        "temporal_resolution_version": "miv09-v1",
+        "priority": "high",
+        "visibility": "private",
+        "assignee_id": "0193a1b2-0000-7000-8000-000000000003",
+        "status": "open",
+        "source_captures": [],
+        "topics": ["travel"],
+        "ideas": [],
+        "trips": [],
+        "created_at": "2026-12-07T10:00:00Z",
+        "updated_at": "2026-12-07T10:00:00Z"
+      }
+    },
+    {
+      "name": "create task",
+      "model": "TaskCreate",
+      "json": {
+        "title": "Pack fennel seeds",
+        "due_date": "2027-06-30",
+        "due_at": "2027-06-30T09:00:00Z",
+        "due_timezone": "Europe/Madrid",
+        "temporal_phrase": "before the trip",
+        "temporal_resolution_version": "miv09-v1",
+        "priority": "high",
+        "visibility": "private",
+        "assignee_id": "0193a1b2-0000-7000-8000-000000000003"
+      }
+    },
+    {
+      "name": "shopping item",
+      "model": "ShoppingItem",
+      "json": {
+        "id": "0193a1b2-0000-7000-8000-000000000006",
+        "name": "Milk",
+        "quantity": "2",
+        "unit": "l",
+        "category": "Dairy",
+        "status": "active",
+        "visibility": "family",
+        "source_capture": null,
+        "added_by": "0193a1b2-0000-7000-8000-000000000003",
+        "created_at": "2026-12-07T10:00:00Z",
+        "updated_at": "2026-12-07T10:00:00Z"
+      }
+    },
+    {
+      "name": "create shopping item",
+      "model": "ShoppingItemCreate",
+      "json": {
+        "name": "milk",
+        "quantity": "2",
+        "unit": "l",
+        "category": "Dairy",
+        "unit_conflict_choice": "keep_separate"
+      }
+    }
+  ]
+}

@@ -38,9 +38,9 @@ _Avoid_: Dialog
 <!-- source: backend/app/api/v1/schemas/assistant.py:151-218 -->
 
 **Action**:
-An assistant intent with summary, execution status and result.
+An assistant intent with a validated local result or an owner-bound confirmation; extraction evidence and idempotent outcomes prevent untrusted or replayed turns from applying unintended changes.
 _Avoid_: Command
-<!-- source: backend/app/api/v1/schemas/assistant.py:105-149,255-267 -->
+<!-- source: backend/app/api/v1/schemas/assistant.py:105-149,255-267; backend/app/domains/capture/assistant_types.py:9-61; backend/app/domains/capture/actions.py:463-530,576-600 -->
 
 **Search**:
 Member-scoped, paginated retrieval of captures using lexical ranking and optionally configured semantic vectors; snippets and related references are built only from currently authorized captures. Android opens a selected result through the authorized capture-detail API; search does not generate an answer.
@@ -56,3 +56,28 @@ _Avoid_: Category
 An inferred, provenance-bearing link between two earlier/current captures with confidence and pending, accepted, rejected or expired status; member APIs return cursor pages, and review can accept, reject or undo without merging captures.
 _Avoid_: Merge
 <!-- source: backend/app/api/v1/schemas/assistant.py:130-153; backend/app/domains/knowledge/relationships.py:18-248 -->
+
+**Idea**:
+A titled, editable family record that may be private or family-visible, can carry topics, be searched by text, and link to authorized source captures, trips and tasks.
+_Avoid_: Suggestion
+<!-- source: docs/miveralta_assistant_specification_v1.3.md:1356-1360 -->
+
+**Trip**:
+A searchable travel record with a destination, date range, participants, preparation items and links to ideas, tasks and authorized captures; date changes retain their history.
+_Avoid_: Event
+<!-- source: docs/miveralta_assistant_specification_v1.3.md:1377-1381 -->
+
+**Task**:
+A work item with due-time provenance, priority, status, visibility, optional assignee, authorized source captures and topics; assigning to another active family member requires an exact owner-bound confirmation, and an assignee can access only the task assigned to them unless it is family-visible. Actor-scoped capabilities distinguish owner editing from owner/assignee status updates without exposing owner identifiers.
+_Avoid_: Reminder
+<!-- source: docs/miveralta_assistant_specification_v1.3.md:1362-1368 -->
+
+**Shopping list**:
+The single default list for a family; its items and mutations are scoped to the authenticated member's family.
+_Avoid_: Cart
+<!-- source: backend/app/api/v1/member.py:274-332; backend/app/domains/shopping/service.py:98-121 -->
+
+**Shopping item**:
+A normalized, family-visible list entry with quantity, unit, optional category and authorized source capture; compatible duplicate additions do not change quantity, and purchased or removed items can be restored when no matching active item exists.
+_Avoid_: Product
+<!-- source: docs/miveralta_assistant_specification_v1.3.md:1370-1375; backend/app/domains/shopping/service.py:241-325,402-430 -->

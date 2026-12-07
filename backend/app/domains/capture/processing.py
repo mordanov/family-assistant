@@ -13,7 +13,12 @@ from sqlalchemy.orm import load_only
 from app.api.v1.schemas.assistant import CaptureOriginal
 from app.core.clock import utcnow
 from app.domains.capture import actions, conversation, service
-from app.domains.capture.assistant_types import AssistantReply, ProviderFailure, RecentMessage
+from app.domains.capture.assistant_types import (
+    AssistantReply,
+    ProposedIntent,
+    ProviderFailure,
+    RecentMessage,
+)
 from app.domains.capture.models import (
     CaptureRow,
     ConversationMessage,
@@ -25,6 +30,7 @@ from app.domains.identity.models import Family
 from app.domains.jobs import queue
 from app.domains.jobs.models import Job
 from app.domains.knowledge.relationships import expire_superseded, persist_extraction
+from app.domains.temporal import Resolution
 from app.infrastructure.db import Database
 
 logger = logging.getLogger("miveralta.capture.processing")
@@ -48,6 +54,8 @@ class ProcessingResult:
     transcript: str | None = None
     reply: AssistantReply | None = None
     share_request: actions.ShareRequest | None = None
+    proposed_intents: tuple[ProposedIntent, ...] = ()
+    temporal_resolutions: tuple[Resolution | None, ...] = ()
 
 
 class ProcessorProtocol(Protocol):
@@ -191,7 +199,6 @@ async def _project(
                 if reply.supersedes_seq is not None:
                     await expire_superseded(db, capture, reply.supersedes_seq, now)
         run.status = capture.status = result.status
-        db.add(Interpretation(run_id=run.id, result=result.interpretation))
         await persist_extraction(db, capture, result.interpretation)
         if result.transcript is not None:
             capture.transcript = result.transcript
@@ -201,6 +208,36 @@ async def _project(
             )
             if reply.asks:
                 await conversation.add_prompt(db, message, reply.text, list(reply.options))
+            elif result.proposed_intents:
+                execution = await actions.execute_domain_intents(
+                    db,
+                    access,
+                    message,
+                    capture,
+                    result.proposed_intents,
+                    result.temporal_resolutions,
+                    now,
+                    now + conversation.INTERACTION_TTL,
+                    run.id,
+                )
+                if execution is not None:
+                    action_reply, _, action_outcomes = execution
+                    if action_outcomes:
+                        result.interpretation["domain_action_outcomes"] = action_outcomes
+                    message.text = action_reply.text
+                    if action_reply.asks:
+                        await conversation.add_prompt(
+                            db, message, action_reply.text, list(action_reply.options)
+                        )
+                elif result.share_request is not None:
+                    await actions.stage(
+                        db,
+                        access,
+                        message,
+                        result.share_request,
+                        now,
+                        now + conversation.INTERACTION_TTL,
+                    )
             elif result.share_request is not None:
                 await actions.stage(
                     db,
@@ -210,6 +247,7 @@ async def _project(
                     now,
                     now + conversation.INTERACTION_TTL,
                 )
+        db.add(Interpretation(run_id=run.id, result=result.interpretation))
     else:
         return
     capture.updated_at = now

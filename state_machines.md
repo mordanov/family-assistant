@@ -57,6 +57,44 @@
 - An expired or otherwise stale source/target is not resolvable or returned as a current suggestion.
 **Source:** `backend/app/domains/knowledge/relationships.py:18-248`; `backend/app/domains/knowledge/models.py:58-101`.
 
+## Idea and trip archival
+
+**States:** active (not archived), archived (archived timestamp set)\
+**Initial:** active\
+**Transitions:**
+- Creation → active.
+- active → archived by the owner; archived records are excluded from normal lists and linked references.
+- Archived records are not restored through the member API.
+- Trip date edits append a history record in the same transaction; they do not change the trip's archival state.
+**Source:** `backend/app/domains/ideas/service.py:244-247`; `backend/app/domains/trips/service.py:254-324`; `backend/app/api/v1/member.py:144-146,211-213`.
+
+## Task
+
+**States:** open, in_progress, completed, cancelled\
+**Initial:** open\
+**Transitions:**
+- open → open, in_progress, completed or cancelled.
+- in_progress → open, in_progress, completed or cancelled.
+- completed → open or completed.
+- cancelled → cancelled only.
+- Assigning to another active family member requires an exact owner-bound confirmation containing the task title and assignee; a private assignment grants access only to that task.
+- An owner can edit task details; an assignee can update only status. Cancellation is owner-only.
+- A validated, unambiguous assistant `task.complete` action can move the resolved visible task to completed; its target receipt prevents replay from affecting another task.
+**Source:** `backend/app/domains/tasks/service.py:19-24,198-214,307-330,390-400`; `backend/app/api/v1/schemas/tasks.py:16-58`; `backend/app/api/v1/member.py` task routes; `backend/app/domains/capture/actions.py:798-834`.
+
+## Shopping item
+
+**States:** active, purchased, removed\
+**Initial:** active\
+**Transitions:**
+- Add → active.
+- active → purchased by purchase.
+- active or purchased → removed by removal.
+- purchased or removed → active by undo, if no compatible active item already exists.
+- Duplicate compatible additions return the existing active item without changing its quantity.
+- A validated, unambiguous assistant `shopping.complete` action can move the resolved visible item to purchased; its target receipt prevents replay from affecting another item.
+**Source:** `backend/app/domains/shopping/models.py:22-36`; `backend/app/domains/shopping/service.py:241-325,392-439`; `backend/app/api/v1/member.py:274-332`; `backend/app/domains/capture/actions.py:837-895`.
+
 ## Android enrollment
 
 **States:** EnterName, Waiting, Finished, Approved\
@@ -103,3 +141,16 @@
 - Successful interaction or relationship resolution refreshes the inbox.
 - Device owner change cancels the in-flight inbox request and clears inbox state.
 **Source:** `android/app/src/main/java/ru/miveralta/assistant/AppViewModel.kt:43-50,180-251`; `android/app/src/main/java/ru/miveralta/assistant/ui/InboxScreen.kt:77-95`; `backend/app/api/v1/member.py:101-122`.
+
+## Android family-domain screens
+
+**States:** empty, loading, loaded, loading-more, unavailable\
+**Initial:** empty for a new owner or before the first screen refresh\
+**Transitions:**
+- A screen refresh → loading; a successful response with no rows → empty, otherwise → loaded.
+- A loaded cursor page with a next cursor → loading-more on request; success appends the page and returns to loaded, retaining loading-more availability only when another cursor is returned.
+- A failed load-more retains the rows and returns to loaded with an error; refresh retries from the first page.
+- A request failure → unavailable while retaining any previously loaded rows.
+- A successful mutation refreshes the server-authoritative list; a failed mutation records the error, refreshes the list, and rethrows the failure.
+- Device owner change cancels in-flight domain reads and clears ideas, trips, tasks, shopping and family-member state.
+**Source:** `android/app/src/main/java/ru/miveralta/assistant/AppViewModel.kt:70-200,296-341,430-480`.

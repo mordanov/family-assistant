@@ -1,12 +1,13 @@
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-PROMPT_VERSION = "assistant-extraction-v4"
-REGISTRY_VERSION = "family-intents-v2"
+PROMPT_VERSION = "assistant-extraction-v6"
+REGISTRY_VERSION = "family-intents-v4"
 IntentName = Literal[
     "idea.create",
     "task.create",
@@ -24,6 +25,12 @@ IntentName = Literal[
     "reminder.create",
     "capture.share",
 ]
+Topic = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+IntentText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+IntentUnit = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32)]
+IntentCategory = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)
+]
 
 
 class ProposedIntent(BaseModel):
@@ -32,10 +39,52 @@ class ProposedIntent(BaseModel):
     )
     intent: IntentName
     subject: str = Field(min_length=1, max_length=400)
+    source_phrase: str = Field(min_length=1, max_length=500)
     detail: str | None = Field(max_length=2_000)
     confidence: float = Field(ge=0, le=1)
     referenced_seq: int | None = Field(ge=1)
     temporal_phrase: str | None = Field(default=None, min_length=1, max_length=256)
+    visibility: Literal["private", "family"] | None = None
+    trip_reference: IntentText | None = None
+    destination: IntentText | None = None
+    participant_names: list[IntentText] | None = Field(default=None, max_length=20)
+    priority: Literal["low", "normal", "high"] | None = None
+    assignee_name: IntentText | None = None
+    target: IntentText | None = None
+    quantity: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=3)
+    unit: IntentUnit | None = None
+    category: IntentCategory | None = None
+
+    @model_validator(mode="after")
+    def _fields_match_intent(self) -> "ProposedIntent":
+        if not self.source_phrase.strip():
+            raise ValueError("source_phrase must contain non-whitespace text")
+        allowed = {
+            "idea.create": {"visibility", "trip_reference"},
+            "trip.create": {"visibility", "destination", "participant_names"},
+            "task.create": {"visibility", "priority", "assignee_name"},
+            "task.complete": {"target"},
+            "shopping.add": {"quantity", "unit", "category"},
+            "shopping.complete": {"target"},
+        }.get(self.intent, set())
+        fields = (
+            "visibility",
+            "trip_reference",
+            "destination",
+            "participant_names",
+            "priority",
+            "assignee_name",
+            "target",
+            "quantity",
+            "unit",
+            "category",
+        )
+        irrelevant = [
+            name for name in fields if getattr(self, name) is not None and name not in allowed
+        ]
+        if irrelevant:
+            raise ValueError(f"fields are not valid for {self.intent}: {', '.join(irrelevant)}")
+        return self
 
 
 class ReferenceCandidate(BaseModel):
@@ -44,9 +93,6 @@ class ReferenceCandidate(BaseModel):
     relation_type: Literal["related_to", "part_of", "follows"]
     rationale: str = Field(min_length=1, max_length=300)
     confidence: float = Field(ge=0, le=1)
-
-
-Topic = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
 
 
 class Extraction(BaseModel):

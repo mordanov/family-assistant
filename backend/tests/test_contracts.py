@@ -7,7 +7,7 @@ import pytest
 from pydantic import BaseModel, TypeAdapter
 
 from app.api.openapi_export import render_openapi
-from app.api.v1.schemas import admin, assistant, common, member
+from app.api.v1.schemas import admin, assistant, common, ideas, member, shopping, tasks, trips
 from app.api.v1.schemas.common import Page
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
@@ -19,7 +19,7 @@ UNIONS: dict[str, Any] = {
 }
 MODELS: dict[str, Any] = {
     name: obj
-    for module in (common, member, admin, assistant)
+    for module in (common, member, admin, assistant, ideas, trips, tasks, shopping)
     for name, obj in vars(module).items()
     if isinstance(obj, type) and issubclass(obj, common.ApiModel) and obj is not common.ApiModel
 } | UNIONS

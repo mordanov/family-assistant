@@ -392,7 +392,7 @@ async def resolve(
     if row.expires_at <= now:
         raise ApiError(409, ErrorCode.INTERACTION_EXPIRED, "Interaction expired")
     if isinstance(body, (ConfirmResolve, RejectResolve)) and row.type == "confirmation":
-        resolution = actions.decide(
+        resolution = await actions.decide(
             db,
             access,
             row,

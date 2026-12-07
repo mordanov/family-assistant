@@ -1,11 +1,13 @@
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from hashlib import sha256
 from hmac import compare_digest
-from typing import Literal
-from uuid import UUID
+from re import search
+from typing import Any, Literal
+from unicodedata import normalize
+from uuid import NAMESPACE_URL, UUID, uuid5
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -21,17 +23,30 @@ from app.api.v1.schemas.assistant import (
     Resolution,
 )
 from app.api.v1.schemas.common import RecordRef
+from app.api.v1.schemas.ideas import IdeaCreate
+from app.api.v1.schemas.shopping import ShoppingItemCreate
+from app.api.v1.schemas.tasks import TaskAssignmentConfirmation, TaskCreate, TaskPatch
+from app.api.v1.schemas.trips import TripCreate
 from app.core.errors import ApiError, ErrorCode
 from app.core.ids import uuid7
+from app.domains.capture.assistant_types import AssistantReply, ProposedIntent
 from app.domains.capture.models import (
     CaptureAttachment,
     CaptureRow,
     ConversationMessage,
     ConversationRow,
+    Interpretation,
     PendingInteraction,
+    ProcessingRun,
 )
+from app.domains.ideas import service as idea_service
 from app.domains.identity import audit
 from app.domains.identity.content_access import ContentAccess
+from app.domains.identity.models import ROLE_MEMBER, User
+from app.domains.shopping import service as shopping_service
+from app.domains.tasks import service as task_service
+from app.domains.temporal import Resolution as TemporalResolution
+from app.domains.trips import service as trip_service
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,12 +78,43 @@ class ShareNote(BaseModel):
         )
 
 
+class TaskAssignment(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    intent: Literal["task.create"] = "task.create"
+    policy: Literal["confirm-task-assignment-v1"] = "confirm-task-assignment-v1"
+    family: UUID
+    owner: UUID
+    assignee_id: UUID
+    assignee_name: str = Field(min_length=1, max_length=200)
+    task: TaskCreate
+    locale: Literal["en", "ru"]
+
+    @model_validator(mode="after")
+    def _assignee_matches_task(self) -> "TaskAssignment":
+        if self.owner == self.assignee_id or self.task.assignee_id != self.assignee_id:
+            raise ValueError("confirmation assignee must match the task assignee")
+        return self
+
+    @property
+    def summary(self) -> str:
+        return (
+            f"Создать задачу «{self.task.title}» и назначить её {self.assignee_name}."
+            if self.locale == "ru"
+            else f"Create task “{self.task.title}” and assign it to {self.assignee_name}."
+        )
+
+
 class StaleAction(ApiError):
     def __init__(self) -> None:
         super().__init__(409, ErrorCode.INTERACTION_STALE, "Action no longer matches confirmation")
 
 
-def snapshot(row: PendingInteraction) -> ShareNote:
+def snapshot(row: PendingInteraction) -> ShareNote | TaskAssignment:
+    if row.action_snapshot is None:
+        raise ValueError("confirmation is missing its action snapshot")
+    if row.action_snapshot["intent"] == "task.create":
+        return TaskAssignment.model_validate(row.action_snapshot)
     return ShareNote.model_validate(row.action_snapshot)
 
 
@@ -77,11 +123,8 @@ def preview(row: PendingInteraction) -> ProposedAction:
     digest = sha256(
         f"{row.id}:{row.conversation_id}:{row.expires_at.isoformat()}:{action.model_dump_json()}".encode()
     ).hexdigest()
-    return ProposedAction(
-        intent=action.intent,
-        summary=action.summary,
-        action_digest=digest,
-        details=[
+    if isinstance(action, ShareNote):
+        details = [
             ActionDetail(label="Заметка" if action.locale == "ru" else "Note", value=action.note),
             ActionDetail(
                 label="Кому доступна" if action.locale == "ru" else "Audience",
@@ -89,7 +132,62 @@ def preview(row: PendingInteraction) -> ProposedAction:
                 if action.locale == "ru"
                 else "Your family (was only you)",
             ),
-        ],
+        ]
+    else:
+        details = [
+            ActionDetail(
+                label="Задача" if action.locale == "ru" else "Task",
+                value=action.task.title,
+            ),
+            ActionDetail(
+                label="Исполнитель" if action.locale == "ru" else "Assignee",
+                value=action.assignee_name,
+            ),
+            ActionDetail(
+                label="Приоритет" if action.locale == "ru" else "Priority",
+                value=action.task.priority,
+            ),
+            ActionDetail(
+                label="Видимость" if action.locale == "ru" else "Visibility",
+                value=action.task.visibility,
+            ),
+        ]
+        if action.task.description:
+            details.append(
+                ActionDetail(
+                    label="Описание" if action.locale == "ru" else "Description",
+                    value=action.task.description,
+                )
+            )
+        if action.task.due_date is not None:
+            details.append(
+                ActionDetail(
+                    label="Срок" if action.locale == "ru" else "Due date",
+                    value=action.task.due_date.isoformat(),
+                )
+            )
+        if action.task.due_at is not None:
+            details.append(
+                ActionDetail(
+                    label="Срок" if action.locale == "ru" else "Due",
+                    value=(
+                        f"{action.task.temporal_phrase}: {action.task.due_at.isoformat()} "
+                        f"({action.task.due_timezone})"
+                    ),
+                )
+            )
+        if action.task.source_capture_ids:
+            details.append(
+                ActionDetail(
+                    label="Источник" if action.locale == "ru" else "Source",
+                    value="Текущая заметка" if action.locale == "ru" else "Current capture",
+                )
+            )
+    return ProposedAction(
+        intent=action.intent,
+        summary=action.summary,
+        action_digest=digest,
+        details=details,
     )
 
 
@@ -99,19 +197,27 @@ def record_view(row: PendingInteraction, now: datetime) -> ActionRecord:
     result = None
     if row.status == "resolved" and row.resolution and row.resolution["type"] == "confirmed":
         status = "succeeded"
-        result = DoneResult(
-            type="done",
-            intent=action.intent,
-            summary="Заметка открыта вашей семье."
-            if action.locale == "ru"
-            else "Text note shared with your family.",
-            record=RecordRef(
-                type="capture",
-                id=action.target,
-                title="Общая заметка" if action.locale == "ru" else "Shared text note",
-            ),
-            undo_available=False,
-        )
+        if isinstance(action, ShareNote):
+            result = DoneResult(
+                type="done",
+                intent=action.intent,
+                summary="Заметка открыта вашей семье."
+                if action.locale == "ru"
+                else "Text note shared with your family.",
+                record=RecordRef(
+                    type="capture",
+                    id=action.target,
+                    title="Общая заметка" if action.locale == "ru" else "Shared text note",
+                ),
+                undo_available=False,
+            )
+        else:
+            result = DoneResult(
+                type="done",
+                intent=action.intent,
+                summary="Задача назначена." if action.locale == "ru" else "Task assigned.",
+                undo_available=True,
+            )
     elif row.status == "resolved":
         status = "rejected"
     elif row.status == "cancelled" or row.expires_at <= now:
@@ -245,10 +351,40 @@ async def stage(
     _audit(db, access, row.id, "confirmation_required")
 
 
+async def stage_assignment(
+    db: AsyncSession,
+    access: ContentAccess,
+    message: ConversationMessage,
+    action: TaskAssignment,
+    now: datetime,
+    expires_at: datetime,
+) -> None:
+    if action.family != access.family_id or action.owner != access.member_id:
+        raise ApiError(404, ErrorCode.NOT_FOUND, "Not found")
+    row = PendingInteraction(
+        id=uuid7(),
+        conversation_id=message.conversation_id,
+        message_id=message.id,
+        type="confirmation",
+        status="pending",
+        prompt=action.summary,
+        options=[],
+        action_snapshot=action.model_dump(mode="json"),
+        created_at=now,
+        expires_at=expires_at,
+    )
+    db.add(row)
+    _audit(db, access, row.id, "confirmation_required", intent=action.intent)
+
+
 async def lock_target(
     db: AsyncSession, access: ContentAccess, row: PendingInteraction
 ) -> CaptureRow | None:
     action = snapshot(row)
+    if isinstance(action, TaskAssignment):
+        if action.family != access.family_id or action.owner != access.member_id:
+            return None
+        return None
     if action.family != access.family_id or action.owner != access.member_id:
         return None
     return await db.scalar(
@@ -263,7 +399,7 @@ async def lock_target(
     )
 
 
-def decide(
+async def decide(
     db: AsyncSession,
     access: ContentAccess,
     row: PendingInteraction,
@@ -276,28 +412,45 @@ def decide(
 ) -> Resolution:
     action = snapshot(row)
     if isinstance(request, RejectResolve):
-        _audit(db, access, row.id, "rejected", key)
+        _audit(db, access, row.id, "rejected", key, action.intent)
         return Resolution(type="rejected", resolved_at=now)
     if not request.action_digest.isascii() or not compare_digest(
         request.action_digest, preview(row).action_digest
     ):
         raise ApiError(409, ErrorCode.INTERACTION_STALE, "Action no longer matches confirmation")
-    if (
-        superseded
-        or note is None
-        or note.id != action.target
-        or note.updated_at != action.revision
-        or note.text != action.note
-        or not _eligible(note)
-    ):
-        row.status = "cancelled"
-        row.cancelled_at = now
-        audit_cancellation(db, access, row.id, key)
-        raise StaleAction()
-    note.visibility = action.after
-    note.updated_at = now
-    _audit(db, access, row.id, "confirmed", key)
-    _audit(db, access, row.id, "succeeded", key)
+    if isinstance(action, ShareNote):
+        if (
+            superseded
+            or note is None
+            or note.id != action.target
+            or note.updated_at != action.revision
+            or note.text != action.note
+            or not _eligible(note)
+        ):
+            row.status = "cancelled"
+            row.cancelled_at = now
+            audit_cancellation(db, access, row.id, key)
+            raise StaleAction()
+        note.visibility = action.after
+        note.updated_at = now
+    else:
+        if action.family != access.family_id or action.owner != access.member_id:
+            raise StaleAction()
+        await task_service.create(
+            db,
+            access,
+            uuid5(NAMESPACE_URL, f"assistant-confirm:{row.id}"),
+            action.task.model_copy(
+                update={
+                    "assignment_confirmation": TaskAssignmentConfirmation(
+                        task_title=action.task.title,
+                        assignee_id=action.assignee_id,
+                    )
+                }
+            ),
+        )
+    _audit(db, access, row.id, "confirmed", key, action.intent)
+    _audit(db, access, row.id, "succeeded", key, action.intent)
     return Resolution(type="confirmed", resolved_at=now)
 
 
@@ -310,12 +463,479 @@ def audit_cancellation(
     _audit(db, access, action_id, "cancelled", key)
 
 
+def _normalize_action_text(value: str) -> str:
+    return " ".join(normalize("NFKC", value).split()).casefold()
+
+
+def _domain_action_key(capture_id: UUID, intent: ProposedIntent) -> UUID:
+    # Keep action identity stable across extraction order; services hash the full request body.
+    canonical_phrase = _normalize_action_text(intent.source_phrase)
+    identity = f"capture-domain:{capture_id}:{intent.intent}:{canonical_phrase}"
+    return uuid5(NAMESPACE_URL, identity)
+
+
+def _completion_outcome(
+    intent: ProposedIntent,
+    normalized_target: str,
+    target_id: UUID | None,
+    result: str,
+    summary: str,
+    requires_clarification: bool,
+) -> dict[str, Any]:
+    return {
+        "intent": intent.intent,
+        "normalized_target": normalized_target,
+        "target_id": str(target_id) if target_id else None,
+        "result": result,
+        "summary": summary,
+        "requires_clarification": requires_clarification,
+    }
+
+
+async def _previous_completion_outcomes(
+    db: AsyncSession,
+    access: ContentAccess,
+    capture_id: UUID,
+    current_run_id: UUID,
+) -> dict[str, dict[str, Any]]:
+    rows = await db.execute(
+        select(Interpretation.result)
+        .join(ProcessingRun, ProcessingRun.id == Interpretation.run_id)
+        .join(CaptureRow, CaptureRow.id == ProcessingRun.capture_id)
+        .where(
+            ProcessingRun.capture_id == capture_id,
+            ProcessingRun.id != current_run_id,
+            access.owned(CaptureRow.family_id, CaptureRow.visibility, CaptureRow.owner_id),
+        )
+        .order_by(ProcessingRun.number.desc())
+    )
+    previous: dict[str, dict[str, Any]] = {}
+    for result in rows.scalars():
+        stored = result.get("domain_action_outcomes")
+        if not isinstance(stored, dict):
+            continue
+        for key, outcome in stored.items():
+            if key not in previous and isinstance(outcome, dict):
+                previous[key] = outcome
+    return previous
+
+
+async def execute_domain_intents(
+    db: AsyncSession,
+    access: ContentAccess,
+    message: ConversationMessage,
+    capture: CaptureRow,
+    intents: tuple[ProposedIntent, ...],
+    temporal: tuple[TemporalResolution | None, ...],
+    now: datetime,
+    expires_at: datetime,
+    current_run_id: UUID,
+) -> tuple[AssistantReply, bool, dict[str, dict[str, Any]]] | None:
+    supported = {
+        "idea.create",
+        "trip.create",
+        "task.create",
+        "task.complete",
+        "shopping.add",
+        "shopping.complete",
+    }
+    relevant = [
+        (index, intent) for index, intent in enumerate(intents) if intent.intent in supported
+    ]
+    if not relevant:
+        return None
+
+    source = await db.scalar(
+        select(CaptureRow).where(
+            CaptureRow.id == capture.id,
+            access.owned(CaptureRow.family_id, CaptureRow.visibility, CaptureRow.owner_id),
+        )
+    )
+    if source is None:
+        return AssistantReply("Could not verify the source capture."), True, {}
+    russian = bool(search(r"[А-Яа-яЁё]", source.text or ""))
+    locale: Literal["en", "ru"] = "ru" if russian else "en"
+    assignments: list[TaskAssignment] = []
+    questions: list[str] = []
+    summaries: list[str] = []
+    fully_executed = len(relevant) == len(intents)
+    completion_intents = any(
+        intent.intent in {"task.complete", "shopping.complete"} for _, intent in relevant
+    )
+    previous_outcomes = (
+        await _previous_completion_outcomes(db, access, capture.id, current_run_id)
+        if completion_intents
+        else {}
+    )
+    action_outcomes: dict[str, dict[str, Any]] = {}
+
+    async def active_members() -> list[tuple[UUID, str]]:
+        return list(
+            await db.execute(
+                select(User.id, User.display_name).where(
+                    User.family_id == access.family_id,
+                    User.role == ROLE_MEMBER,
+                    User.status == "active",
+                )
+            )
+        )
+
+    for index, intent in relevant:
+        key = _domain_action_key(capture.id, intent)
+        action_key = str(key)
+        is_completion = intent.intent in {"task.complete", "shopping.complete"}
+        normalized_target = _normalize_action_text(intent.target or intent.subject)
+        if is_completion:
+            previous = previous_outcomes.get(action_key)
+            if previous is not None:
+                if (
+                    previous.get("intent") != intent.intent
+                    or previous.get("normalized_target") != normalized_target
+                    or not isinstance(previous.get("summary"), str)
+                    or not isinstance(previous.get("requires_clarification"), bool)
+                ):
+                    raise ApiError(
+                        409,
+                        ErrorCode.IDEMPOTENCY_KEY_REUSED,
+                        "Idempotency key already used",
+                    )
+                if previous["requires_clarification"]:
+                    questions.append(previous["summary"])
+                    fully_executed = False
+                else:
+                    summaries.append(previous["summary"])
+                action_outcomes[action_key] = previous
+                continue
+        if intent.confidence < 0.8:
+            questions.append(
+                "Уточните, пожалуйста, это именно то действие?"
+                if russian
+                else "Could you confirm what action you mean?"
+            )
+            fully_executed = False
+            if is_completion:
+                action_outcomes[action_key] = _completion_outcome(
+                    intent,
+                    normalized_target,
+                    None,
+                    "clarification",
+                    questions[-1],
+                    True,
+                )
+            continue
+        resolution = temporal[index] if index < len(temporal) else None
+        visibility = intent.visibility or (
+            "family"
+            if intent.intent in {"idea.create", "trip.create"} and source.visibility == "family"
+            else "private"
+        )
+        if source.visibility != "family" and visibility == "family":
+            visibility = "private"
+
+        if intent.intent == "idea.create":
+            trip_ids: list[UUID] = []
+            if intent.trip_reference:
+                trips = await trip_service.page(db, access, None, 100)
+                trip_matches = [
+                    trip
+                    for trip in trips
+                    if trip.destination.casefold() == intent.trip_reference.casefold()
+                ]
+                if len(trips) <= 100 and len(trip_matches) == 1:
+                    trip_ids = [trip_matches[0].id]
+                elif len(trips) > 100 or len(trip_matches) > 1:
+                    questions.append(
+                        f"К какой поездке относится «{intent.trip_reference}»?"
+                        if russian
+                        else f"Which trip does “{intent.trip_reference}” refer to?"
+                    )
+                    fully_executed = False
+                    continue
+            await idea_service.create(
+                db,
+                access,
+                key,
+                IdeaCreate(
+                    title=intent.subject,
+                    description=intent.detail,
+                    visibility=visibility,
+                    source_capture_ids=[capture.id],
+                    trip_ids=trip_ids,
+                ),
+            )
+            summaries.append("Идея добавлена." if russian else "Idea saved.")
+        elif intent.intent == "trip.create":
+            member_rows = await active_members()
+            participant_ids: list[UUID] = []
+            invalid_participant = False
+            for name in intent.participant_names or []:
+                member_matches = [
+                    member_id
+                    for member_id, display_name in member_rows
+                    if display_name.casefold() == name.casefold()
+                ]
+                if len(member_matches) != 1:
+                    questions.append(
+                        f"Кого из членов семьи добавить в поездку («{name}»)?"
+                        if russian
+                        else f"Which family member named “{name}” should join the trip?"
+                    )
+                    fully_executed = False
+                    invalid_participant = True
+                    break
+                participant_ids.append(member_matches[0])
+            if invalid_participant:
+                continue
+            start_date = end_date = None
+            if intent.temporal_phrase:
+                if resolution is None or resolution.kind not in {"date", "range", "instant"}:
+                    questions.append(
+                        "Уточните даты поездки." if russian else "Could you clarify the trip dates?"
+                    )
+                    fully_executed = False
+                    continue
+                start_date = resolution.local_date
+                end_date = (
+                    resolution.end_date - timedelta(days=1)
+                    if resolution.kind == "range" and resolution.end_date
+                    else start_date
+                )
+            await trip_service.create(
+                db,
+                access,
+                key,
+                TripCreate(
+                    destination=intent.destination or intent.subject,
+                    start_date=start_date,
+                    end_date=end_date,
+                    visibility=visibility,
+                    participant_ids=participant_ids,
+                    source_capture_ids=[capture.id],
+                ),
+            )
+            summaries.append("Поездка добавлена." if russian else "Trip saved.")
+        elif intent.intent == "task.create":
+            assignee_id = None
+            assignee_name = None
+            if intent.assignee_name:
+                assignee_matches = [
+                    (member_id, name)
+                    for member_id, name in await active_members()
+                    if name.casefold() == intent.assignee_name.casefold()
+                ]
+                if len(assignee_matches) != 1:
+                    questions.append(
+                        f"Кому назначить задачу («{intent.assignee_name}»)?"
+                        if russian
+                        else (
+                            f"Which active family member named “{intent.assignee_name}” "
+                            "should I assign it to?"
+                        )
+                    )
+                    fully_executed = False
+                    continue
+                assignee_id, assignee_name = assignee_matches[0]
+            due_date = due_at = due_timezone = temporal_phrase = temporal_version = None
+            if intent.temporal_phrase:
+                if resolution is None or resolution.kind not in {"date", "instant"}:
+                    questions.append(
+                        "Уточните срок задачи."
+                        if russian
+                        else "Could you clarify the task due date or time?"
+                    )
+                    fully_executed = False
+                    continue
+                if resolution.kind == "date":
+                    due_date = resolution.local_date
+                else:
+                    due_at = resolution.instant
+                    due_timezone = resolution.timezone
+                    temporal_phrase = resolution.original
+                    temporal_version = resolution.version
+            task = TaskCreate(
+                title=intent.subject,
+                description=intent.detail,
+                due_date=due_date,
+                due_at=due_at,
+                due_timezone=due_timezone,
+                temporal_phrase=temporal_phrase,
+                temporal_resolution_version=temporal_version,
+                priority=intent.priority or "normal",
+                visibility=visibility,
+                assignee_id=assignee_id,
+                source_capture_ids=[capture.id],
+            )
+            if assignee_id is not None and assignee_id != access.member_id:
+                assignments.append(
+                    TaskAssignment(
+                        family=access.family_id,
+                        owner=access.member_id,
+                        assignee_id=assignee_id,
+                        assignee_name=assignee_name or intent.assignee_name or "",
+                        task=task,
+                        locale=locale,
+                    )
+                )
+            else:
+                await task_service.create(db, access, key, task)
+                summaries.append("Задача добавлена." if russian else "Task saved.")
+        elif intent.intent == "task.complete":
+            target = intent.target or intent.subject
+            tasks = await task_service.page(db, access, None, 100)
+            task_matches = [
+                task
+                for task in tasks
+                if task.title.casefold() == target.casefold()
+                and task.status in {"open", "in_progress"}
+                and (task.owner_id == access.member_id or task.assignee_id == access.member_id)
+            ]
+            if len(task_matches) != 1 or len(tasks) > 100:
+                completed_tasks = [
+                    task
+                    for task in tasks
+                    if task.title.casefold() == target.casefold()
+                    and task.status == "completed"
+                    and (task.owner_id == access.member_id or task.assignee_id == access.member_id)
+                ]
+                if len(tasks) <= 100 and completed_tasks and not task_matches:
+                    summary = "Задача уже выполнена." if russian else "Task already completed."
+                    summaries.append(summary)
+                    target_id = completed_tasks[0].id if len(completed_tasks) == 1 else None
+                    action_outcomes[action_key] = _completion_outcome(
+                        intent, normalized_target, target_id, "already_completed", summary, False
+                    )
+                    continue
+                question = (
+                    f"Какую задачу «{target}» отметить выполненной?"
+                    if russian
+                    else f"Which “{target}” task should I mark complete?"
+                )
+                questions.append(question)
+                fully_executed = False
+                action_outcomes[action_key] = _completion_outcome(
+                    intent, normalized_target, None, "clarification", question, True
+                )
+                continue
+            await task_service.update(db, access, task_matches[0].id, TaskPatch(status="completed"))
+            summary = "Задача выполнена." if russian else "Task completed."
+            summaries.append(summary)
+            action_outcomes[action_key] = _completion_outcome(
+                intent,
+                normalized_target,
+                task_matches[0].id,
+                "completed",
+                summary,
+                False,
+            )
+        elif intent.intent == "shopping.add":
+            try:
+                await shopping_service.add(
+                    db,
+                    access,
+                    key,
+                    ShoppingItemCreate(
+                        name=intent.subject,
+                        quantity=intent.quantity or 1,
+                        unit=intent.unit,
+                        category=intent.category,
+                        source_capture_id=capture.id if source.visibility == "family" else None,
+                    ),
+                )
+            except ApiError as exc:
+                if exc.code != ErrorCode.SHOPPING_UNIT_CONFLICT:
+                    raise
+                questions.append(
+                    f"Для «{intent.subject}» уже есть другой формат количества. Какой выбрать?"
+                    if russian
+                    else (
+                        f"“{intent.subject}” is already listed with a different unit. "
+                        "Which unit should I use?"
+                    )
+                )
+                fully_executed = False
+                continue
+            summaries.append(
+                "Добавлено в список покупок." if russian else "Added to shopping list."
+            )
+        else:
+            target = intent.target or intent.subject
+            listing = await shopping_service.list_items(db, access)
+            item_matches = [
+                item
+                for item in listing.items
+                if item.name.casefold() == target.casefold() and item.status == "active"
+            ]
+            if len(item_matches) != 1:
+                purchased_items = [
+                    item
+                    for item in listing.items
+                    if item.name.casefold() == target.casefold() and item.status == "purchased"
+                ]
+                if purchased_items and not item_matches:
+                    summary = "Уже куплено." if russian else "Already purchased."
+                    summaries.append(summary)
+                    target_id = purchased_items[0].id if len(purchased_items) == 1 else None
+                    action_outcomes[action_key] = _completion_outcome(
+                        intent, normalized_target, target_id, "already_purchased", summary, False
+                    )
+                    continue
+                question = (
+                    f"Какую позицию «{target}» отметить купленной?"
+                    if russian
+                    else f"Which “{target}” item should I mark purchased?"
+                )
+                questions.append(question)
+                fully_executed = False
+                action_outcomes[action_key] = _completion_outcome(
+                    intent, normalized_target, None, "clarification", question, True
+                )
+                continue
+            await shopping_service.purchase(db, access, item_matches[0].id)
+            summary = "Отмечено купленным." if russian else "Marked as purchased."
+            summaries.append(summary)
+            action_outcomes[action_key] = _completion_outcome(
+                intent,
+                normalized_target,
+                item_matches[0].id,
+                "purchased",
+                summary,
+                False,
+            )
+
+    if questions:
+        text = " ".join([*summaries, questions[0]])
+        reply = AssistantReply(text, asks=True)
+    elif assignments:
+        reply = AssistantReply(" ".join([*summaries, assignments[0].summary]))
+    elif summaries:
+        reply = AssistantReply(" ".join(summaries))
+    else:
+        reply = AssistantReply("I need a little more detail.", asks=True)
+
+    if assignments:
+        from app.domains.capture import conversation
+
+        if not questions:
+            message.text = reply.text
+            await stage_assignment(db, access, message, assignments[0], now, expires_at)
+            additional_assignments = assignments[1:]
+        else:
+            additional_assignments = assignments
+        for assignment in additional_assignments:
+            assignment_message = await conversation.append(
+                db, capture, "assistant", assignment.summary
+            )
+            await stage_assignment(db, access, assignment_message, assignment, now, expires_at)
+    return reply, not fully_executed or bool(questions) or bool(assignments), action_outcomes
+
+
 def _audit(
     db: AsyncSession,
     access: ContentAccess,
     action_id: UUID,
     decision: str,
     key: UUID | None = None,
+    intent: str = "capture.share",
 ) -> None:
     audit.record(
         db,
@@ -324,5 +944,5 @@ def _audit(
         action=f"assistant_action.{decision}",
         target_type="assistant_action",
         target_id=action_id,
-        metadata={"intent": "capture.share", **({"idempotency_key": str(key)} if key else {})},
+        metadata={"intent": intent, **({"idempotency_key": str(key)} if key else {})},
     )
