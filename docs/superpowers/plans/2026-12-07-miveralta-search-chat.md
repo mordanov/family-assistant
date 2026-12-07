@@ -112,4 +112,4 @@
 - [x] Run `cd backend && poetry run ruff check . && poetry run ruff format --check . && poetry run mypy app tests scripts && poetry run pytest -q`.
 - [x] Run `gradle -p android :app:testDebugUnitTest :app:assembleDebug` and backend OpenAPI/model parity checks.
 - [x] Build the backend Docker image; inspect the diff for unexpected API, privacy or schema changes.
-- [ ] Open one PR from the feature branch against `main`. Do not deploy or enable embeddings as part of this PR.
+- [x] Open one PR from the feature branch against `main`. Do not deploy or enable embeddings as part of this PR.
