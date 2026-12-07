@@ -24,6 +24,12 @@ from app.domains.knowledge.embeddings import (
 from app.domains.knowledge.embeddings import (
     process_once as process_embedding_once,
 )
+from app.domains.notifications.delivery import (
+    FcmPushSender,
+    PushSender,
+    process_delivery_once,
+    schedule_due_reminders,
+)
 from app.infrastructure.db import Database
 from app.infrastructure.openai_capture import OpenAICapture, OpenAIEmbedding
 
@@ -37,6 +43,7 @@ async def _loop(
     processor: Processor = intake,
     embedding_provider: EmbeddingProvider | None = None,
     embedding_model: str | None = None,
+    push_sender: PushSender | None = None,
 ) -> None:
     step = (
         partial(process_once, processor=processor, timeout_seconds=45, lease_seconds=60)
@@ -46,12 +53,17 @@ async def _loop(
     while True:
         try:
             count = await step(database)
+            if mode == "scheduler":
+                async with database.sessionmaker.begin() as db:
+                    count += await schedule_due_reminders(db)
             if mode == "worker" and embedding_provider is not None and embedding_model is not None:
                 async with database.sessionmaker.begin() as db:
                     count += await schedule_index_once(db, embedding_model)
                 count += int(
                     await process_embedding_once(database, embedding_provider, embedding_model)
                 )
+            if mode == "worker":
+                count += int(await process_delivery_once(database, push_sender))
             await asyncio.to_thread(HEARTBEAT.touch, mode=0o600)
         except Exception as exc:
             logger.error(
@@ -64,14 +76,18 @@ async def _loop(
 
 
 async def _worker(database: Database, settings: Settings) -> None:
-    if not settings.ai_enabled and not settings.embeddings_enabled:
+    has_external_worker = (
+        settings.ai_enabled or settings.embeddings_enabled or settings.fcm_project_id is not None
+    )
+    if not has_external_worker:
         await _loop(database, "worker")
         return
-    key = settings.openai_api_key
-    assert key
     processor: Processor = intake
     embedding_provider = None
+    push_sender = None
+    key = settings.openai_api_key
     if settings.ai_enabled:
+        assert key
         extraction = settings.openai_extraction_model
         transcription = settings.openai_transcription_model
         assert extraction and transcription
@@ -89,9 +105,11 @@ async def _worker(database: Database, settings: Settings) -> None:
     ) as client:
         if settings.embeddings_enabled:
             assert embedding_model
+            assert key
             embedding_provider = OpenAIEmbedding(client, key.get_secret_value(), embedding_model)
         if settings.ai_enabled:
             assert extraction and transcription
+            assert key
             adapter = OpenAICapture(client, key.get_secret_value(), extraction, transcription)
             processor = Assistant(
                 adapter,
@@ -99,12 +117,21 @@ async def _worker(database: Database, settings: Settings) -> None:
                 extraction_model=extraction,
                 transcription_model=transcription,
             )
+        fcm_project_id = settings.fcm_project_id
+        fcm_access_token = settings.fcm_access_token
+        if fcm_project_id is not None and fcm_access_token is not None:
+            push_sender = FcmPushSender(
+                client,
+                fcm_project_id,
+                fcm_access_token.get_secret_value(),
+            )
         await _loop(
             database,
             "worker",
             processor,
             embedding_provider,
             embedding_model,
+            push_sender,
         )
 
 

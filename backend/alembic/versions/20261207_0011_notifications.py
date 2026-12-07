@@ -37,6 +37,7 @@ def upgrade() -> None:
         ),
         sa.Column("recurrence_time", sa.Time(), nullable=True),
         sa.Column("recurrence_start_date", sa.Date(), nullable=True),
+        sa.Column("last_enqueued_occurrence_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("source_capture_id", sa.Uuid(), nullable=True),
         sa.Column("status", sa.String(length=16), server_default="scheduled", nullable=False),
         sa.Column(
@@ -103,7 +104,7 @@ def upgrade() -> None:
         "notification_preferences",
         sa.Column("member_id", sa.Uuid(), nullable=False),
         sa.Column("family_id", sa.Uuid(), nullable=False),
-        sa.Column("push_enabled", sa.Boolean(), server_default=sa.text("true"), nullable=False),
+        sa.Column("push_enabled", sa.Boolean(), server_default=sa.text("false"), nullable=False),
         sa.Column("timezone", sa.String(length=64), nullable=False),
         sa.Column("quiet_start", sa.Time(), nullable=True),
         sa.Column("quiet_end", sa.Time(), nullable=True),

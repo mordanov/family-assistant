@@ -1,4 +1,5 @@
 import json
+from datetime import time
 from pathlib import Path
 from typing import cast
 
@@ -30,6 +31,16 @@ def test_reminder_contract_rejects_invalid_timezone_and_member_without_id() -> N
             due_at="2026-12-08T09:00:00+01:00",
             timezone="Europe/Madrid",
             recipient_type="member",
+        )
+
+
+def test_notification_preferences_reject_empty_quiet_hour_interval() -> None:
+    with pytest.raises(ValidationError):
+        NotificationPreferencePatch(
+            push_enabled=True,
+            timezone="Europe/Madrid",
+            quiet_start=time(22, 0),
+            quiet_end=time(22, 0),
         )
 
 

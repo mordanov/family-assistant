@@ -106,4 +106,6 @@ class NotificationPreferencePatch(ApiModel):
     def _quiet_hours_are_paired(self) -> "NotificationPreferencePatch":
         if (self.quiet_start is None) != (self.quiet_end is None):
             raise ValueError("quiet_start and quiet_end must be set together")
+        if self.quiet_start == self.quiet_end and self.quiet_start is not None:
+            raise ValueError("quiet_start and quiet_end must differ")
         return self

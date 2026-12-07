@@ -67,6 +67,7 @@ class ReminderRow(Base):
     )
     recurrence_time: Mapped[time | None] = mapped_column(Time)
     recurrence_start_date: Mapped[date | None] = mapped_column(Date)
+    last_enqueued_occurrence_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     source_capture_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("captures.id", ondelete="SET NULL")
     )
@@ -87,7 +88,7 @@ class NotificationPreferenceRow(Base):
     family_id: Mapped[UUID] = mapped_column(
         ForeignKey("families.id", ondelete="CASCADE"), index=True
     )
-    push_enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    push_enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     timezone: Mapped[str] = mapped_column(String(64))
     quiet_start: Mapped[time | None] = mapped_column(Time)
     quiet_end: Mapped[time | None] = mapped_column(Time)
