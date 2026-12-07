@@ -24,7 +24,9 @@ internal fun readShare(intent: Intent): SharedCapture {
         }
     }
     if (uris.size > MAX_ATTACHMENTS) throw CaptureInputException(CaptureProblem.TOO_MANY)
-    val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeUnless(String::isBlank)
+    val text = (intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
+        ?: clip?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.text
+    )?.toString()?.takeUnless(String::isBlank)
     if (uris.isNotEmpty()) {
         return SharedCapture(
             SharedText(CaptureSource.SHARE_FILE, text, null),

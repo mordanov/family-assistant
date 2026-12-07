@@ -12,6 +12,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import ru.miveralta.assistant.api.ApiException
+import ru.miveralta.assistant.api.AuthApi
 import ru.miveralta.assistant.api.model.DeviceSession
 import ru.miveralta.assistant.testing.FakeAuthApi
 import ru.miveralta.assistant.testing.T0
@@ -123,5 +124,32 @@ class SessionManagerTest {
 
         assertTrue(result.await() is SessionEndedException)
         assertEquals(replacement, m.session.value)
+    }
+
+    @Test
+    fun logoutDuringRefreshRevokesUsingTheRotatedToken() = runTest {
+        val started = CompletableDeferred<Unit>()
+        val respond = CompletableDeferred<Unit>()
+        val initial = session(accessExpiresAt = T0.minusSeconds(1))
+        store.save(StoredCredentials(session = initial))
+        val delayedApi = object : AuthApi by api {
+            override suspend fun refresh(refreshToken: String): DeviceSession {
+                started.complete(Unit)
+                respond.await()
+                return session(access = "rotated")
+            }
+        }
+        val m = SessionManager(delayedApi, store, now = { T0 })
+
+        val request = async { m.authorized { it } }
+        started.await()
+        val logout = async { m.logout() }
+        yield()
+        respond.complete(Unit)
+        request.await()
+        logout.await()
+
+        assertEquals(listOf("rotated"), api.loggedOut)
+        assertNull(m.session.value)
     }
 }

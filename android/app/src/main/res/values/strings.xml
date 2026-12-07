@@ -20,11 +20,9 @@
     <string name="enroll_cancelled_body">You can start again at any time.</string>
     <string name="enroll_start_again">Start again</string>
 
-    <string name="home_greeting">Hi, %1$s!</string>
-    <string name="home_coming_soon">This phone is connected. The assistant will appear here soon.</string>
 
     <string name="sign_out_title">Sign out?</string>
-    <string name="sign_out_body">This phone will be disconnected. To use the assistant again, you will need a new approval from the administrator.</string>
+    <string name="sign_out_body">This phone will be disconnected and unsent captures will be removed from it. Captures already on the server are kept. You will need a new approval from the administrator to use the assistant again.</string>
 
     <string name="action_sign_out">Sign out</string>
     <string name="action_cancel">Cancel</string>

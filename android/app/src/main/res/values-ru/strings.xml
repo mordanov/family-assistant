@@ -18,11 +18,9 @@
     <string name="enroll_cancelled_body">Вы можете начать заново в любой момент.</string>
     <string name="enroll_start_again">Начать заново</string>
 
-    <string name="home_greeting">Привет, %1$s!</string>
-    <string name="home_coming_soon">Телефон подключён. Скоро здесь появится ассистент.</string>
 
     <string name="sign_out_title">Выйти?</string>
-    <string name="sign_out_body">Телефон будет отключён. Чтобы снова пользоваться ассистентом, понадобится новое подтверждение администратора.</string>
+    <string name="sign_out_body">Телефон будет отключён, а неотправленные записи удалены с него. Записи на сервере сохранятся. Чтобы снова пользоваться ассистентом, понадобится новое подтверждение администратора.</string>
 
     <string name="action_sign_out">Выйти</string>
     <string name="action_cancel">Отмена</string>

@@ -1,5 +1,6 @@
 package ru.miveralta.assistant.session
 
+import java.io.IOException
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
