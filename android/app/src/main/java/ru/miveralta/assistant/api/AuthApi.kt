@@ -193,6 +193,7 @@ interface AuthApi {
     suspend fun notificationHistory(
         accessToken: String,
         cursor: String? = null,
+        notificationId: UUID? = null,
     ): Page<NotificationHistoryItem> =
         throw UnsupportedOperationException("notificationHistory is not configured")
     suspend fun recipeDrafts(accessToken: String, cursor: String? = null): Page<RecipeDraft> =
@@ -521,6 +522,7 @@ private interface AuthService {
     suspend fun notificationHistory(
         @Header("Authorization") bearer: String,
         @Query("cursor") cursor: String?,
+        @Query("notification_id") notificationId: String?,
         @Query("limit") limit: Int,
     ): Page<NotificationHistoryItem>
 
@@ -782,8 +784,18 @@ class RetrofitAuthApi(baseUrl: String, httpClient: OkHttpClient = OkHttpClient()
         body: PushDeviceRegistration,
     ) = call { service.registerPushDevice(bearer(accessToken), body) }
 
-    override suspend fun notificationHistory(accessToken: String, cursor: String?) =
-        call { service.notificationHistory(bearer(accessToken), cursor, 50) }
+    override suspend fun notificationHistory(
+        accessToken: String,
+        cursor: String?,
+        notificationId: UUID?,
+    ) = call {
+        service.notificationHistory(
+            bearer(accessToken),
+            cursor,
+            notificationId?.toString(),
+            50,
+        )
+    }
 
     override suspend fun recipeDrafts(accessToken: String, cursor: String?) =
         call { service.recipeDrafts(bearer(accessToken), cursor, 50) }

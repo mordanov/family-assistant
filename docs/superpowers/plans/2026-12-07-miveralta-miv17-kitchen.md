@@ -151,4 +151,3 @@ class RecipeCreate(BaseModel):
 - [ ] Verify `git diff --check`, legacy recipe/menu tests, migration preservation, and that direct static paths do not point to new scoped assets.
 - [ ] Expected: backend and frontend baselines plus new authorization tests pass; no real recipe content or credentials appear in fixtures.
 - [ ] Commit: `test: verify MIV-17 scoped recipe contract`.
-

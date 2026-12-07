@@ -814,7 +814,13 @@ async def update_recipe_draft(
 
 @router.post("/recipe-drafts/{draft_id}/confirm", tags=["recipes"], response_model=Interaction)
 async def confirm_recipe_draft(draft_id: UUID, access: MemberContent, db: DbSession) -> Interaction:
-    payload, key, source_capture_id = await recipe_service.confirmation_data(db, access, draft_id)
+    (
+        payload,
+        key,
+        source_capture_id,
+        partner_recipe_id,
+        partner_version,
+    ) = await recipe_service.confirmation_data(db, access, draft_id)
     if source_capture_id is None:
         raise ApiError(409, ErrorCode.CONFLICT, "Recipe draft has no conversation source")
     capture = await db.scalar(
@@ -827,12 +833,15 @@ async def confirm_recipe_draft(draft_id: UUID, access: MemberContent, db: DbSess
         raise ApiError(404, ErrorCode.NOT_FOUND, "Not found")
     locale = "ru" if re_search(r"[А-Яа-яЁё]", capture.text or "") else "en"
     action = actions.RecipeConfirmation(
+        intent="recipe.edit" if partner_recipe_id is not None else "recipe.save",
         family=access.family_id,
         owner=access.member_id,
         draft_id=draft_id,
         idempotency_key=key,
         recipe=payload,
         locale=locale,
+        partner_recipe_id=partner_recipe_id,
+        partner_version=partner_version,
     )
     now = utcnow()
     message = await conversation.append(db, capture, "assistant", action.summary)

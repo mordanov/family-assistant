@@ -131,6 +131,27 @@ async def test_delivery_retry_reuses_stable_notification_id(env: Env) -> None:
     assert sender.calls[0][2] == sender.calls[1][2] == "Reminder"
 
 
+async def test_delivery_retry_exhaustion_persists_a_terminal_failure(env: Env) -> None:
+    job_id, delivery_id, _ = await _queued_delivery(env)
+    sender = FakeSender([PushRetryableError("provider_timeout") for _ in range(3)])
+    attempt_at = utcnow()
+
+    for attempt in range(3):
+        assert await process_delivery_once(env.app.state.db, sender, now=attempt_at)
+        async with env.app.state.db.sessionmaker() as db:
+            delivery = await db.get(NotificationDeliveryRow, delivery_id)
+            job = await db.get(Job, job_id)
+            assert delivery is not None and job is not None
+            if attempt < 2:
+                assert delivery.status == "retrying"
+                assert job.status == "pending"
+                attempt_at = job.available_at
+            else:
+                assert delivery.status == "failed"
+                assert delivery.failure_code == "provider_timeout"
+                assert job.status == "failed"
+
+
 async def test_invalid_fcm_token_is_disabled_without_retry(env: Env) -> None:
     job_id, delivery_id, registration_id = await _queued_delivery(env)
     sender = FakeSender([PushInvalidToken()])

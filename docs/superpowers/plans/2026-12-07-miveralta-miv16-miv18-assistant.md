@@ -229,4 +229,3 @@ MIVERALTA_TEST_DATABASE_URL='postgresql+asyncpg://assistant:assistant@localhost:
 - [ ] Run the Android command from Task 6, `git diff --check`, and review the exact branch diff. Do not deploy or merge.
 - [ ] Expected: Ruff/mypy clean, full backend tests pass, Android unit tests/build pass, and all four acceptance criteria in the design spec have focused tests.
 - [ ] Commit: `test: verify MIV-16 and MIV-18 integration`.
-

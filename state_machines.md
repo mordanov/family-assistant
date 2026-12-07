@@ -108,7 +108,7 @@
 **Transitions:**
 - Scheduling → pending.
 - A leased worker sends generic data-only FCM and records sent only after provider acceptance.
-- Permission denial → suppressed; retryable provider errors → retrying; permanent/configuration failures → failed.
+- Permission denial → suppressed; retryable provider errors → retrying until the queue attempt limit, then failed; permanent/configuration failures → failed.
 - Expired worker leases are recovered by the bounded job queue; provider-accepted timeouts may produce at-least-once delivery.
 **Source:** `backend/app/domains/notifications/{service,delivery,models}.py`; `backend/app/api/v1/notifications.py`.
 
@@ -119,9 +119,10 @@
 **Transitions:**
 - A safe, bounded public-URL fetch or explicit recipe facts create an owner-private draft; missing ingredients/instructions remain draft and are never invented.
 - Editing an incomplete/unconfirmed draft keeps it draft; exact confirmation freezes the complete payload and selected visibility.
-- Successful Kitchen response with a recipe ID/version/URL → saved.
-- Missing Kitchen configuration, network failure or rejected/stale write → not_saved, retaining the exact payload and stable idempotency key for retry.
-- Retry reuses the same key and payload; changing a confirmed payload conflicts rather than mutating the original request.
+- Owner editing a saved recipe reopens its private draft while retaining the Kitchen recipe ID/version; the exact confirmation names that target/version.
+- Successful Kitchen create or version-matched edit → saved with the returned ID/version/URL.
+- Missing Kitchen configuration, network failure or rejected/stale edit → not_saved, retaining the exact private payload and prior Kitchen reference for retry.
+- Create retry reuses its stable idempotency key and payload; edit uses the retained Kitchen version, and changing a confirmed payload conflicts rather than mutating the original request.
 **Source:** `backend/app/domains/recipes/{fetch,service,client,models}.py`; `backend/app/domains/capture/actions.py`; `backend/app/api/v1/member.py`.
 
 ## Android enrollment
@@ -189,9 +190,11 @@
 **States:** loading, loaded, unavailable\
 **Initial:** empty and scoped to the current device owner\
 **Transitions:**
-- Opening Notifications loads reminders, preferences and delivery history; reminder actions use a fresh idempotency key.
+- Opening Notifications loads reminders, preferences and delivery history; a notification deep link requests history filtered by that ID and moves its target indicator through none/loading/found/not-found.
+- Timezone and quiet-hour edits remain local until saved; push-disabled and permission-denied guidance are shown without disabling the rest of the app.
+- Reminder actions use a fresh idempotency key.
 - Permission denial registers a null token and leaves capture/chat usable; a granted permission registers the FCM token only when Firebase is configured.
-- An opaque `miveralta://notification/{id}` link opens the authenticated notification history view; the app does not trust a reminder title or ID as authorization.
+- An opaque `miveralta://notification/{id}` link opens the authenticated, ID-filtered notification history view; the app does not trust a reminder title or ID as authorization.
 - Opening Recipes loads only the current owner's drafts; editing an unconfirmed draft remains local/private until save, and confirmation creates an Inbox action.
 - Retrying a `not_saved` draft refreshes its Kitchen reference/status; search results are returned by the scoped Kitchen API.
 - Owner change cancels reads and clears notification/recipe state.

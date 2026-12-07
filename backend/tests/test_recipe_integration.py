@@ -1,3 +1,4 @@
+import json
 from uuid import UUID, uuid4
 
 import httpx
@@ -310,6 +311,46 @@ async def test_kitchen_v1_client_uses_scoped_headers_and_stable_idempotency() ->
         assert request.read() == payload.model_dump_json().encode()
 
 
+async def test_kitchen_v1_edit_uses_patch_and_the_stored_version() -> None:
+    from app.domains.recipes.client import FamilyKitchenClient
+
+    requests: list[httpx.Request] = []
+    recipe_id, version = 91, 4
+    payload = KitchenRecipeCreate(
+        title="Spiced lentil soup",
+        ingredients=[Ingredient(name="lentils")],
+        instructions=["Simmer"],
+        visibility="family",
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "recipe_id": recipe_id,
+                "version": version + 1,
+                "visibility": "family",
+                "canonical_url": "https://kitchen.example/recipes/91",
+            },
+        )
+
+    family_id, member_id = uuid4(), uuid4()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = FamilyKitchenClient("https://kitchen.example", "fixture-token", http)
+        updated = await client.edit_recipe(family_id, member_id, recipe_id, version, payload)
+
+    request = requests[0]
+    assert request.method == "PATCH"
+    assert request.url.path == "/api/integrations/miveralta/v1/recipes/91"
+    assert request.headers["If-Match"] == "4"
+    assert request.headers["X-Miveralta-Family-ID"] == str(family_id)
+    assert request.headers["X-Miveralta-Member-ID"] == str(member_id)
+    assert json.loads(request.read()) == payload.model_dump(mode="json")
+    assert updated.recipe_id == recipe_id
+    assert updated.version == 5
+
+
 async def test_kitchen_search_is_scoped_to_the_authenticated_member(env: Env) -> None:
     session = await enrolled_device(env, "Recipe search member")
     access = bearer(session["access_token"])
@@ -358,3 +399,157 @@ async def test_kitchen_search_is_scoped_to_the_authenticated_member(env: Env) ->
             None,
         )
     ]
+
+
+async def test_saved_recipe_edit_requires_owner_confirmation_and_uses_stored_version(
+    env: Env,
+) -> None:
+    from app.domains.identity.content_access import ContentAccess
+    from app.domains.recipes.service import create_draft
+    from tests.test_captures import PAYLOAD
+
+    owner_session = await enrolled_device(env, "Saved recipe owner")
+    peer_session = await enrolled_device(env, "Saved recipe peer")
+    owner = bearer(owner_session["access_token"])
+    peer = bearer(peer_session["access_token"])
+    source = await env.member.post(
+        f"{API}/captures",
+        json={**PAYLOAD, "source": "chat_text", "text": "Original recipe capture"},
+        headers={**owner, "Idempotency-Key": str(uuid4())},
+    )
+    assert source.status_code == 202
+    source_capture_id = UUID(source.json()["id"])
+    access = ContentAccess(
+        family_id=UUID(owner_session["me"]["family"]["id"]),
+        member_id=UUID(owner_session["me"]["user"]["id"]),
+    )
+    original = KitchenRecipeCreate(
+        title="Lentil soup",
+        ingredients=[Ingredient(name="lentils")],
+        instructions=["Simmer"],
+        visibility="private",
+    )
+    async with env.app.state.db.sessionmaker.begin() as db:
+        row = await create_draft(
+            db,
+            access,
+            original,
+            source_capture_id=source_capture_id,
+            source_url=None,
+        )
+        row.status = "saved"
+        row.confirmed_payload = original.model_dump(mode="json")
+        row.partner_recipe_id = 91
+        row.partner_version = 4
+        row.partner_canonical_url = "https://kitchen.example/recipes/91"
+        draft_id = row.id
+
+    changed = original.model_copy(update={"title": "Spiced lentil soup"})
+    path = f"{API}/recipe-drafts/{draft_id}"
+    denied = await env.member.patch(path, headers=peer, json=changed.model_dump(mode="json"))
+    assert denied.status_code == 404
+    updated = await env.member.patch(path, headers=owner, json=changed.model_dump(mode="json"))
+    assert updated.status_code == 200
+    assert updated.json()["status"] == "draft"
+    assert updated.json()["partner_recipe_id"] == 91
+    assert updated.json()["partner_version"] == 4
+
+    staged = await env.member.post(f"{path}/confirm", headers=owner)
+    assert staged.status_code == 200
+    interaction_id = staged.json()["id"]
+    action = staged.json()["proposed_action"]
+    assert action["intent"] == "recipe.edit"
+    assert any(detail["value"] == "Spiced lentil soup" for detail in action["details"])
+
+    edits: list[tuple[int, int, KitchenRecipeCreate]] = []
+
+    class Kitchen:
+        async def edit_recipe(
+            self,
+            family_id: UUID,
+            member_id: UUID,
+            recipe_id: int,
+            version: int,
+            payload: KitchenRecipeCreate,
+        ) -> KitchenRecipeRef:
+            edits.append((recipe_id, version, payload))
+            return KitchenRecipeRef(
+                recipe_id=recipe_id,
+                version=version + 1,
+                visibility=payload.visibility,
+                canonical_url="https://kitchen.example/recipes/91",
+            )
+
+    env.app.state.kitchen_client = Kitchen()
+    resolved = await env.member.post(
+        f"{API}/interactions/{interaction_id}/resolve",
+        headers={**owner, "Idempotency-Key": str(uuid4())},
+        json={"type": "confirm", "action_digest": action["action_digest"]},
+    )
+    assert resolved.status_code == 200
+    assert resolved.json()["resolution"]["action_result"]["type"] == "done"
+    assert edits == [(91, 4, changed)]
+    saved = (await env.member.get(f"{API}/recipe-drafts", headers=owner)).json()["items"][0]
+    assert saved["status"] == "saved"
+    assert saved["partner_version"] == 5
+    assert saved["recipe"]["title"] == "Spiced lentil soup"
+
+
+@pytest.mark.parametrize("failure_code", ["version_conflict", "kitchen_unavailable"])
+async def test_saved_recipe_failure_keeps_the_private_edit_for_retry(
+    env: Env, failure_code: str
+) -> None:
+    from app.domains.identity.content_access import ContentAccess
+    from app.domains.recipes.client import KitchenClientError
+    from app.domains.recipes.service import create_draft, edit_saved_draft, update_draft
+
+    session = await enrolled_device(env, "Conflicted recipe owner")
+    access = ContentAccess(
+        family_id=UUID(session["me"]["family"]["id"]),
+        member_id=UUID(session["me"]["user"]["id"]),
+    )
+    saved_payload = KitchenRecipeCreate(
+        title="Lentil soup",
+        ingredients=[Ingredient(name="lentils")],
+        instructions=["Simmer"],
+        visibility="family",
+    )
+    changed = saved_payload.model_copy(update={"title": "Spiced lentil soup"})
+
+    class Kitchen:
+        async def edit_recipe(
+            self,
+            family_id: UUID,
+            member_id: UUID,
+            recipe_id: int,
+            version: int,
+            payload: KitchenRecipeCreate,
+        ) -> KitchenRecipeRef:
+            raise KitchenClientError(failure_code)
+
+    async with env.app.state.db.sessionmaker.begin() as db:
+        row = await create_draft(db, access, saved_payload, source_capture_id=None, source_url=None)
+        row.status = "saved"
+        row.confirmed_payload = saved_payload.model_dump(mode="json")
+        row.partner_recipe_id = 91
+        row.partner_version = 4
+        row.partner_canonical_url = "https://kitchen.example/recipes/91"
+        draft_id = row.id
+        await update_draft(db, access, draft_id, changed)
+        result = await edit_saved_draft(
+            db,
+            access,
+            draft_id,
+            changed,
+            partner_recipe_id=91,
+            partner_version=4,
+            client=Kitchen(),
+        )
+
+    assert result.status == "not_saved"
+    assert result.failure_code == failure_code
+    assert result.visibility == "private"
+    assert result.recipe.title == "Spiced lentil soup"
+    assert result.recipe.visibility == "family"
+    assert result.partner_recipe_id == 91
+    assert result.partner_version == 4

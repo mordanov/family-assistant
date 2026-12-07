@@ -119,6 +119,31 @@ class RetrofitAuthApiTest {
     }
 
     @Test
+    fun notificationHistoryFiltersByTheOpaqueDeepLinkId() = runBlocking {
+        val notificationId = UUID.fromString("0193a1b2-0000-7000-8000-000000000030")
+        server.enqueue(
+            MockResponse().setBody(
+                """{"items":[{"id":"0193a1b2-0000-7000-8000-000000000031",
+                   "notification_id":"$notificationId",
+                   "reminder_id":"0193a1b2-0000-7000-8000-000000000032",
+                   "title":"Water plants","occurrence_at":"2026-12-07T10:00:00Z",
+                   "status":"sent","failure_code":null,"sent_at":"2026-12-07T10:00:01Z"}],
+                   "next_cursor":null}""".trimIndent(),
+            ),
+        )
+
+        val page = api.notificationHistory("access", notificationId = notificationId)
+
+        assertEquals(notificationId, page.items.single().notificationId)
+        val request = server.takeRequest()
+        assertEquals(
+            "/api/v1/notifications?notification_id=$notificationId&limit=50",
+            request.path,
+        )
+        assertEquals("Bearer access", request.getHeader("Authorization"))
+    }
+
+    @Test
     fun captureTransportUsesTheServerMultipartFieldsAndDecodesRedactedHistory() = runBlocking {
         val key = UUID.randomUUID().toString()
         server.enqueue(MockResponse().setResponseCode(201).setBody("""

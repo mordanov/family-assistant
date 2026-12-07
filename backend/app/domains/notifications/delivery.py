@@ -291,10 +291,7 @@ async def _finish_delivery(
     failure_code: str | None = None,
     retryable: bool = False,
 ) -> None:
-    if failure_code is not None:
-        delivery.status = "retrying" if retryable else "failed"
-        delivery.failure_code = failure_code
-    await queue.finish(
+    finished = await queue.finish(
         db,
         job.id,
         lease_token,
@@ -302,6 +299,9 @@ async def _finish_delivery(
         error=failure_code,
         retryable=retryable,
     )
+    if failure_code is not None and finished is not None:
+        delivery.status = "retrying" if finished.status == "pending" else "failed"
+        delivery.failure_code = failure_code
 
 
 async def process_delivery_once(

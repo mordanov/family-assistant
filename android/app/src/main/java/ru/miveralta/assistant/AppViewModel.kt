@@ -101,9 +101,25 @@ internal data class NotificationUiState(
     val reminders: List<Reminder> = emptyList(),
     val history: List<NotificationHistoryItem> = emptyList(),
     val preferences: NotificationPreferences? = null,
+    val targetNotificationId: UUID? = null,
+    val historyLoaded: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
 )
+
+internal enum class NotificationTargetStatus { NONE, LOADING, FOUND, NOT_FOUND }
+
+internal fun notificationTargetStatus(
+    targetId: UUID?,
+    history: List<NotificationHistoryItem>,
+    loading: Boolean,
+    loaded: Boolean = !loading,
+): NotificationTargetStatus = when {
+    targetId == null -> NotificationTargetStatus.NONE
+    loading || !loaded -> NotificationTargetStatus.LOADING
+    history.any { it.notificationId == targetId } -> NotificationTargetStatus.FOUND
+    else -> NotificationTargetStatus.NOT_FOUND
+}
 
 internal data class RecipeUiState(
     val owner: UUID? = null,
@@ -609,16 +625,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return notificationId.value != null
     }
 
-    internal fun refreshNotifications(owner: UUID) {
+    internal fun refreshNotifications(owner: UUID, notificationId: UUID? = this.notificationId.value) {
         if (session.value?.me?.device?.id != owner) return
         notificationJob?.cancel()
-        _notifications.value = _notifications.value.copy(owner = owner, loading = true, error = null)
+        _notifications.value = _notifications.value.copy(
+            owner = owner,
+            targetNotificationId = notificationId,
+            historyLoaded = false,
+            loading = true,
+            error = null,
+        )
         notificationJob = viewModelScope.launch {
             try {
                 val data = sessions.authorized(owner) { token ->
                     Triple(
                         api.reminders(token).items,
-                        api.notificationHistory(token).items,
+                        api.notificationHistory(token, notificationId = notificationId).items,
                         api.notificationPreferences(token),
                     )
                 }
@@ -628,6 +650,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         reminders = data.first,
                         history = data.second,
                         preferences = data.third,
+                        targetNotificationId = notificationId,
+                        historyLoaded = true,
                     )
                 }
             } catch (e: CancellationException) {
@@ -636,6 +660,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (_notifications.value.owner == owner) {
                     _notifications.value = _notifications.value.copy(
                         loading = false,
+                        historyLoaded = false,
                         error = e.message ?: e.javaClass.simpleName,
                     )
                 }
@@ -805,6 +830,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         refreshConversation(owner)
         refreshInbox(owner)
+        if (request is ResolveRequest.Confirm && session.value?.me?.device?.id == owner) {
+            refreshRecipes(owner)
+        }
     }
 
     internal fun refreshInbox(owner: UUID) {

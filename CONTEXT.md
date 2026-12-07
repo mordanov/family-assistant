@@ -78,7 +78,7 @@ _Avoid_: Task
 <!-- source: backend/app/api/v1/schemas/notifications.py; backend/app/domains/notifications/service.py -->
 
 **Recipe draft**:
-An owner-private Assistant copy of explicitly extracted recipe facts, kept in `draft` or `not_saved` until its exact payload and visibility are confirmed; a successful save stores only a Kitchen reference.
+An owner-private Assistant copy of explicitly extracted recipe facts, kept in `draft` or `not_saved` until its exact payload and visibility are confirmed. A saved Kitchen recipe can be edited through another exact confirmation; failed edits retain the private payload and prior Kitchen reference.
 _Avoid_: Recipe catalog
 <!-- source: backend/app/api/v1/schemas/recipes.py; backend/app/domains/recipes/service.py -->
 

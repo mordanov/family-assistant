@@ -28,6 +28,15 @@ class KitchenClient(Protocol):
         self, family_id: UUID, member_id: UUID, query: str, cursor: str | None
     ) -> Page[KitchenRecipeRef]: ...
 
+    async def edit_recipe(
+        self,
+        family_id: UUID,
+        member_id: UUID,
+        recipe_id: int,
+        version: int,
+        payload: KitchenRecipeCreate,
+    ) -> KitchenRecipeRef: ...
+
 
 class FamilyKitchenClient:
     def __init__(self, base_url: str, token: str, client: httpx.AsyncClient) -> None:

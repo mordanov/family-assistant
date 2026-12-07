@@ -154,7 +154,7 @@ class ReminderConfirmation(BaseModel):
 class RecipeConfirmation(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
-    intent: Literal["recipe.save"] = "recipe.save"
+    intent: Literal["recipe.save", "recipe.edit"] = "recipe.save"
     policy: Literal["confirm-recipe-v1"] = "confirm-recipe-v1"
     family: UUID
     owner: UUID
@@ -162,16 +162,41 @@ class RecipeConfirmation(BaseModel):
     idempotency_key: UUID
     recipe: KitchenRecipeCreate
     locale: Literal["en", "ru"]
+    partner_recipe_id: int | None = None
+    partner_version: int | None = None
+
+    @model_validator(mode="after")
+    def _partner_reference_matches_intent(self) -> "RecipeConfirmation":
+        if (self.partner_recipe_id is None) != (self.partner_version is None):
+            raise ValueError("recipe edit requires both partner ID and version")
+        if (self.intent == "recipe.edit") != (self.partner_recipe_id is not None):
+            raise ValueError("recipe edit intent must match its partner reference")
+        return self
 
     @property
     def summary(self) -> str:
         visibility = "Family" if self.recipe.visibility == "family" else "Private"
+        operation = "Update" if self.intent == "recipe.edit" else "Save"
         if self.locale == "ru":
             visibility = (
                 "Семейный доступ" if self.recipe.visibility == "family" else "Личный доступ"
             )
-            return f"Сохранить рецепт «{self.recipe.title}» ({visibility}) в Family Kitchen?"
-        return f"Save “{self.recipe.title}” to Family Kitchen with {visibility} visibility?"
+            operation = "Обновить" if self.intent == "recipe.edit" else "Сохранить"
+            target = (
+                f" рецепт #{self.partner_recipe_id} (версия {self.partner_version})"
+                if self.partner_recipe_id is not None
+                else " рецепт"
+            )
+            return f"{operation}{target} «{self.recipe.title}» ({visibility}) в Family Kitchen?"
+        target = (
+            f" Kitchen recipe #{self.partner_recipe_id} (version {self.partner_version})"
+            if self.partner_recipe_id is not None
+            else ""
+        )
+        return (
+            f"{operation} “{self.recipe.title}”{target} in Family Kitchen "
+            f"with {visibility} visibility?"
+        )
 
 
 class StaleAction(ApiError):
@@ -189,15 +214,20 @@ def snapshot(row: PendingInteraction) -> ActionSnapshot:
         return TaskAssignment.model_validate(row.action_snapshot)
     if row.action_snapshot["intent"] == "reminder.create":
         return ReminderConfirmation.model_validate(row.action_snapshot)
-    if row.action_snapshot["intent"] == "recipe.save":
+    if row.action_snapshot["intent"] in {"recipe.save", "recipe.edit"}:
         return RecipeConfirmation.model_validate(row.action_snapshot)
     return ShareNote.model_validate(row.action_snapshot)
 
 
 def preview(row: PendingInteraction) -> ProposedAction:
     action = snapshot(row)
+    action_json = (
+        action.model_dump_json(exclude={"partner_recipe_id", "partner_version"})
+        if isinstance(action, RecipeConfirmation) and action.intent == "recipe.save"
+        else action.model_dump_json()
+    )
     digest = sha256(
-        f"{row.id}:{row.conversation_id}:{row.expires_at.isoformat()}:{action.model_dump_json()}".encode()
+        f"{row.id}:{row.conversation_id}:{row.expires_at.isoformat()}:{action_json}".encode()
     ).hexdigest()
     if isinstance(action, ShareNote):
         details = [
@@ -343,6 +373,13 @@ def preview(row: PendingInteraction) -> ProposedAction:
             )
             for category in recipe.categories
         )
+        if action.intent == "recipe.edit":
+            details.append(
+                ActionDetail(
+                    label="Kitchen recipe" if action.locale == "en" else "Рецепт Kitchen",
+                    value=f"#{action.partner_recipe_id}, version {action.partner_version}",
+                )
+            )
         if recipe.source_url is not None:
             details.append(
                 ActionDetail(
@@ -413,9 +450,17 @@ def record_view(row: PendingInteraction, now: datetime) -> ActionRecord:
             result = DoneResult(
                 type="done",
                 intent=action.intent,
-                summary="Saved to Family Kitchen."
+                summary=(
+                    "Updated in Family Kitchen."
+                    if action.intent == "recipe.edit"
+                    else "Saved to Family Kitchen."
+                )
                 if action.locale == "en"
-                else "Рецепт сохранён в Family Kitchen.",
+                else (
+                    "Рецепт обновлён в Family Kitchen."
+                    if action.intent == "recipe.edit"
+                    else "Рецепт сохранён в Family Kitchen."
+                ),
                 undo_available=False,
             )
     elif row.status == "resolved":
@@ -764,16 +809,37 @@ async def decide(
             or (superseded and note is not None)
         ):
             raise StaleAction()
-        draft = await recipe_service.save_draft(
-            db, access, action.draft_id, action.recipe, client=kitchen_client
-        )
+        if action.intent == "recipe.edit":
+            if action.partner_recipe_id is None or action.partner_version is None:
+                raise StaleAction()
+            draft = await recipe_service.edit_saved_draft(
+                db,
+                access,
+                action.draft_id,
+                action.recipe,
+                partner_recipe_id=action.partner_recipe_id,
+                partner_version=action.partner_version,
+                client=kitchen_client,
+            )
+        else:
+            draft = await recipe_service.save_draft(
+                db, access, action.draft_id, action.recipe, client=kitchen_client
+            )
         if draft.status == "saved":
             action_result = DoneResult(
                 type="done",
                 intent=action.intent,
-                summary="Saved to Family Kitchen."
+                summary=(
+                    "Updated in Family Kitchen."
+                    if action.intent == "recipe.edit"
+                    else "Saved to Family Kitchen."
+                )
                 if action.locale == "en"
-                else "Рецепт сохранён в Family Kitchen.",
+                else (
+                    "Рецепт обновлён в Family Kitchen."
+                    if action.intent == "recipe.edit"
+                    else "Рецепт сохранён в Family Kitchen."
+                ),
                 undo_available=False,
             )
         else:
