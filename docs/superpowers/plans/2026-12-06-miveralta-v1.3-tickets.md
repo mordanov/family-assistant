@@ -35,3 +35,5 @@ Companion to the [implementation plan](2026-12-06-miveralta-v1.3.md). IDs below 
 - Start MIV-17 and MIV-19 contract work after MIV-03 rather than waiting for the external-workflow milestone. Partner rollout is a dependency for *live* saves, not for building Assistant adapters. Preserve drafts and honest configuration status until contracts are available. Implement and test with fixtures when credentials are missing.
 - Apply the plan’s UX and privacy checks to every ticket. Keep decisions and partner contract fixtures under version control. Do not put credentials or real family content in test data.
 - Coverage map: product journeys A–F in MIV-13/22/20/15/18/11; security and enrollment in MIV-04/05/10/23; platform and jobs in MIV-02/06/07/12/16; provider ownership in MIV-17–22; installation, deployment, validation and operations in MIV-01/24/25. All gates are part of the same v1.3 implementation effort.
+
+**Implementation status:** MIV-13, MIV-14, and MIV-15 are implemented together in [PR #11](https://github.com/mordanov/family-assistant/pull/11), currently open. This work has not been merged or deployed.
