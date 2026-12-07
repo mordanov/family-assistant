@@ -72,6 +72,11 @@ A work item with due-time provenance, priority, status, visibility, optional ass
 _Avoid_: Reminder
 <!-- source: docs/miveralta_assistant_specification_v1.3.md:1362-1368 -->
 
+**Reminder**:
+A scheduled notification intent with an explicit user or family recipient, timezone-aware delivery time, optional supported recurrence, and completion/dismissal state. A reminder is not a Task; it asks when to notify rather than representing work to do.
+_Avoid_: Task
+<!-- source: docs/miveralta_assistant_specification_v1.3.md:1410-1416,1485-1498 -->
+
 **Shopping list**:
 The single default list for a family; its items and mutations are scoped to the authenticated member's family.
 _Avoid_: Cart
