@@ -1,6 +1,8 @@
 package ru.miveralta.assistant.session
 
 import java.io.IOException
+import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
@@ -94,5 +96,32 @@ class SessionManagerTest {
         assertEquals(listOf("access-1"), api.loggedOut)
         assertNull(m.session.value)
         assertEquals(StoredCredentials(), store.load())
+    }
+
+    @Test
+    fun staleCaptureRequestNeverRetriesWithTheNewEnrollment() = runTest {
+        val original = session()
+        val m = manager(original)
+        val transmitted = CompletableDeferred<Unit>()
+        val respond = CompletableDeferred<Unit>()
+        val result = async {
+            failure {
+                m.authorized(original.me.device.id) { token ->
+                    assertEquals(original.accessToken, token)
+                    transmitted.complete(Unit)
+                    respond.await()
+                    throw ApiException(401, "unauthorized")
+                }
+            }
+        }
+        transmitted.await()
+        val replacement = session(access = "new-account").let {
+            it.copy(me = it.me.copy(device = it.me.device.copy(id = UUID.randomUUID())))
+        }
+        m.start(replacement)
+        respond.complete(Unit)
+
+        assertTrue(result.await() is SessionEndedException)
+        assertEquals(replacement, m.session.value)
     }
 }

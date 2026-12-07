@@ -4,6 +4,8 @@ import java.io.IOException
 import java.util.UUID
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import retrofit2.HttpException
 import retrofit2.Response
 import retrofit2.Retrofit
@@ -11,15 +13,22 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.Header
+import retrofit2.http.Multipart
 import retrofit2.http.POST
 import retrofit2.http.Path
+import retrofit2.http.Part
+import retrofit2.http.Query
 import ru.miveralta.assistant.api.model.ApiJson
+import ru.miveralta.assistant.api.model.Attachment
+import ru.miveralta.assistant.api.model.Capture
+import ru.miveralta.assistant.api.model.CaptureCreate
 import ru.miveralta.assistant.api.model.DeviceSession
 import ru.miveralta.assistant.api.model.EnrollmentChallenge
 import ru.miveralta.assistant.api.model.EnrollmentCreateRequest
 import ru.miveralta.assistant.api.model.EnrollmentStatusResponse
 import ru.miveralta.assistant.api.model.ErrorEnvelope
 import ru.miveralta.assistant.api.model.Me
+import ru.miveralta.assistant.api.model.Page
 import ru.miveralta.assistant.api.model.RefreshRequest
 
 /** A non-2xx answer from the backend, carrying the stable error [code]. */
@@ -66,6 +75,28 @@ private interface AuthService {
 
     @GET("api/v1/auth/me")
     suspend fun me(@Header("Authorization") bearer: String): Me
+
+    @Multipart
+    @POST("api/v1/attachments")
+    suspend fun upload(
+        @Header("Authorization") bearer: String,
+        @Header("Idempotency-Key") key: String,
+        @Part("kind") kind: RequestBody,
+        @Part file: MultipartBody.Part,
+    ): Attachment
+
+    @POST("api/v1/captures")
+    suspend fun capture(
+        @Header("Authorization") bearer: String,
+        @Header("Idempotency-Key") key: String,
+        @Body body: CaptureCreate,
+    ): Capture
+
+    @GET("api/v1/captures")
+    suspend fun captures(
+        @Header("Authorization") bearer: String,
+        @Query("cursor") cursor: String?,
+    ): Page<Capture>
 }
 
 class RetrofitAuthApi(baseUrl: String, httpClient: OkHttpClient = OkHttpClient()) : AuthApi {
@@ -92,6 +123,15 @@ class RetrofitAuthApi(baseUrl: String, httpClient: OkHttpClient = OkHttpClient()
         call { service.logout(bearer(accessToken)).orThrow() }
 
     override suspend fun me(accessToken: String) = call { service.me(bearer(accessToken)) }
+
+    suspend fun upload(accessToken: String, key: String, kind: RequestBody, file: MultipartBody.Part) =
+        call { service.upload(bearer(accessToken), key, kind, file) }
+
+    suspend fun capture(accessToken: String, key: String, body: CaptureCreate) =
+        call { service.capture(bearer(accessToken), key, body) }
+
+    suspend fun captures(accessToken: String, cursor: String?) =
+        call { service.captures(bearer(accessToken), cursor) }
 
     private fun bearer(token: String) = "Bearer $token"
 

@@ -1,8 +1,6 @@
 package ru.miveralta.assistant.ui
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
@@ -28,22 +26,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import ru.miveralta.assistant.AppViewModel
 import ru.miveralta.assistant.R
 import ru.miveralta.assistant.api.model.Me
 
-/** Placeholder until the assistant chat lands; everything besides the main area is in the menu. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(me: Me, onLogout: () -> Unit) {
+internal fun HomeScreen(me: Me, viewModel: AppViewModel, onLogout: () -> Unit) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var confirmLogout by remember { mutableStateOf(false) }
+    var history by remember { mutableStateOf(false) }
 
     ModalNavigationDrawer(
         drawerState = drawer,
@@ -54,6 +51,15 @@ fun HomeScreen(me: Me, onLogout: () -> Unit) {
                     Text(me.family.name, style = MaterialTheme.typography.bodyMedium)
                 }
                 HorizontalDivider()
+                NavigationDrawerItem(
+                    label = { Text(stringResource(if (history) R.string.app_name else R.string.capture_history)) },
+                    selected = false,
+                    onClick = {
+                        history = !history
+                        scope.launch { drawer.close() }
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
                 NavigationDrawerItem(
                     label = { Text(stringResource(R.string.action_sign_out)) },
                     icon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null) },
@@ -70,7 +76,7 @@ fun HomeScreen(me: Me, onLogout: () -> Unit) {
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text(stringResource(R.string.app_name)) },
+                    title = { Text(stringResource(if (history) R.string.capture_history else R.string.app_name)) },
                     navigationIcon = {
                         IconButton(onClick = { scope.launch { drawer.open() } }) {
                             Icon(Icons.Filled.Menu, contentDescription = stringResource(R.string.action_open_menu))
@@ -79,21 +85,7 @@ fun HomeScreen(me: Me, onLogout: () -> Unit) {
                 )
             },
         ) { padding ->
-            Column(
-                modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    stringResource(R.string.home_greeting, me.user.displayName),
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-                Text(
-                    stringResource(R.string.home_coming_soon),
-                    style = MaterialTheme.typography.bodyLarge,
-                    textAlign = TextAlign.Center,
-                )
-            }
+            CaptureScreen(me.device.id, viewModel, history, Modifier.padding(padding))
         }
     }
 
