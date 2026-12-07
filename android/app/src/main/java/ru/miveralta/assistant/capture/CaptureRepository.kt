@@ -20,6 +20,8 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -37,6 +39,8 @@ internal class CaptureRepository(private val app: AssistantApplication) {
     private val db = Room.databaseBuilder(app, CaptureDatabase::class.java, "captures.db").build()
     internal val dao = db.captures()
     private val work by lazy { WorkManager.getInstance(app) }
+    private val storage = Mutex()
+    private val files = File(app.noBackupFilesDir, "captures")
     private val connected = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
     fun observe(owner: UUID) = dao.observe(owner.toString())
@@ -80,12 +84,14 @@ internal class CaptureRepository(private val app: AssistantApplication) {
                 add(attachmentFormat(type ?: share.fallbackType)) { resolver.openInputStream(share.uri) }
             }
             ensureActive()
-            requireOwner(owner)
             withContext(NonCancellable) {
-                committing = true
-                dao.insert(PendingCapture(id, owner.toString(), source.name, text, url, createdAt.toString(),
-                    Json.encodeToString(types)))
-                schedule(owner, id)
+                storage.withLock {
+                    requireOwner(owner)
+                    committing = true
+                    dao.insert(PendingCapture(id, owner.toString(), source.name, text, url, createdAt.toString(),
+                        Json.encodeToString(types)))
+                    schedule(owner, id)
+                }
             }
         } finally {
             // After a possibly committed insert, recovery owns the files.
@@ -98,9 +104,15 @@ internal class CaptureRepository(private val app: AssistantApplication) {
         if (dao.retry(owner.toString(), id) != 0) schedule(owner, id, ExistingWorkPolicy.APPEND_OR_REPLACE)
     }
 
-    suspend fun recover() {
-        val owner = app.sessions.session.value?.me?.device?.id ?: return
-        dao.unsent(owner.toString()).forEach { schedule(owner, it) }
+    suspend fun recover(): Unit = withContext(Dispatchers.IO) {
+        storage.withLock {
+            val owner = app.sessions.session.value?.me?.device?.id
+            dao.deleteOtherEnrollments(owner?.toString().orEmpty())
+            files.listFiles()?.forEach { directory ->
+                if (directory.name != owner?.toString()) directory.deleteRecursively()
+            }
+            if (owner != null) dao.unsent(owner.toString()).forEach { schedule(owner, it) }
+        }
     }
 
     fun startRecovery() {
@@ -126,13 +138,14 @@ internal class CaptureRepository(private val app: AssistantApplication) {
             app.sessions.authorized(owner) { app.api.upload(it, key, kind, part) }.id
         },
         submit = { key, body -> app.sessions.authorized(owner) { app.api.capture(it, key, body) }.id },
+        checkpoint = { uploaded -> dao.checkpoint(row.owner, row.id, Json.encodeToString(uploaded.map(UUID::toString))) },
     )
 
     fun clearFiles(owner: UUID, id: String) {
         directory(owner, id).deleteRecursively()
     }
 
-    private fun directory(owner: UUID, id: String) = File(app.noBackupFilesDir, "captures/$owner/$id")
+    private fun directory(owner: UUID, id: String) = File(files, "$owner/$id")
 
     private fun requireOwner(owner: UUID) {
         if (app.sessions.session.value?.me?.device?.id != owner) throw SessionEndedException()

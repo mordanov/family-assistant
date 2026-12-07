@@ -34,17 +34,17 @@ class MainActivity : ComponentActivity() {
                             HomeScreen(me = current.me, viewModel = viewModel, onLogout = viewModel::logout)
                         }
                     }
+                }
+            }
 
-                    override fun onNewIntent(intent: Intent) {
-                        super.onNewIntent(intent)
-                        receive(intent)
-                    }
+            override fun onNewIntent(intent: Intent) {
+                super.onNewIntent(intent)
+                receive(intent)
+            }
 
-                    private fun receive(intent: Intent) {
-                        if (intent.action in setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE) && !viewModel.receiveShare(intent)) {
-                            Toast.makeText(this, R.string.capture_sign_in_to_share, Toast.LENGTH_LONG).show()
-                        }
-                    }
+            private fun receive(intent: Intent) {
+                if (intent.action in setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE) && !viewModel.receiveShare(intent)) {
+                    Toast.makeText(this, R.string.capture_sign_in_to_share, Toast.LENGTH_LONG).show()
                 }
             }
         }

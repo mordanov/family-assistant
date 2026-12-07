@@ -32,7 +32,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             captures.startRecovery()
             session.collect { current ->
                 if (incomingShare.value?.owner != current?.me?.device?.id) incomingShare.value = null
-                if (current != null) captures.recover()
+                captures.recover()
             }
         }
         if (session.value != null) {

@@ -63,10 +63,14 @@ class SessionManager(
 
     /** Revokes this device on the server when reachable; the local session ends either way. */
     suspend fun logout() {
-        val current = _session.value ?: return
-        if (!replaceIfCurrent(current, null)) return
+        val owner = _session.value?.me?.device?.id ?: return
+        val departing = mutex.withLock {
+            val current = _session.value?.takeIf { it.me.device.id == owner } ?: return
+            if (!replaceIfCurrent(current, null)) return
+            current
+        }
         try {
-            api.logout(current.accessToken)
+            api.logout(departing.accessToken)
         } catch (e: CancellationException) {
             throw e
         } catch (_: IOException) {

@@ -36,20 +36,10 @@ import ru.miveralta.assistant.R
 import ru.miveralta.assistant.capture.MAX_ATTACHMENT_BYTES
 
 @Composable
-internal fun VoiceCapture(busy: Boolean, sent: Int, onSend: (File) -> Unit) {
+internal fun rememberVoicePreview(): VoicePreview {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val voice = remember { VoicePreview(context) }
-    var error by remember { mutableStateOf<Int?>(null) }
-    var seconds by remember { mutableStateOf(0L) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        error = when {
-            !granted -> R.string.capture_microphone_denied
-            !voice.start() -> R.string.capture_audio_error
-            else -> null
-        }
-        seconds = 0
-    }
     DisposableEffect(voice, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
@@ -63,7 +53,22 @@ internal fun VoiceCapture(busy: Boolean, sent: Int, onSend: (File) -> Unit) {
             voice.discard()
         }
     }
-    LaunchedEffect(sent) { if (sent != 0) voice.discard() }
+    return voice
+}
+
+@Composable
+internal fun VoiceCapture(voice: VoicePreview, busy: Boolean, onSend: (File) -> Unit) {
+    val context = LocalContext.current
+    var error by remember { mutableStateOf<Int?>(null) }
+    var seconds by remember { mutableStateOf(0L) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        error = when {
+            !granted -> R.string.capture_microphone_denied
+            !voice.start() -> R.string.capture_audio_error
+            else -> null
+        }
+        seconds = 0
+    }
     LaunchedEffect(voice.recording) {
         if (voice.recording) {
             val start = SystemClock.elapsedRealtime()
@@ -118,7 +123,7 @@ internal fun VoiceCapture(busy: Boolean, sent: Int, onSend: (File) -> Unit) {
     error?.let { Text(stringResource(it)) }
 }
 
-private class VoicePreview(private val context: Context) {
+internal class VoicePreview(private val context: Context) {
     private var recorder: MediaRecorder? = null
     private var player: MediaPlayer? = null
     private var file: File? = null

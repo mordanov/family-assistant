@@ -43,12 +43,13 @@ internal fun CaptureScreen(owner: UUID, vm: AppViewModel, history: Boolean, modi
     val repository = vm.captures
     val rows by remember(owner) { repository.observe(owner) }.collectAsState(emptyList())
     val incoming by vm.incomingShare.collectAsState()
+    val accountShare = incoming?.takeIf { it.owner == owner }
     val scope = rememberCoroutineScope()
+    val voice = rememberVoicePreview()
     var note by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<CaptureProblem?>(null) }
-    var shared by remember { mutableStateOf<SharedCapture?>(null) }
-    var sentAudio by remember { mutableStateOf(0) }
+    var shared by remember(accountShare) { mutableStateOf<SharedCapture?>(null) }
     var received by remember { mutableStateOf(false) }
     var remote by remember { mutableStateOf(emptyList<Capture>()) }
     var next by remember { mutableStateOf<String?>(null) }
@@ -96,18 +97,21 @@ internal fun CaptureScreen(owner: UUID, vm: AppViewModel, history: Boolean, modi
         }
     }
 
-    LaunchedEffect(incoming) {
-        val current = incoming?.takeIf { it.owner == owner } ?: return@LaunchedEffect
+    LaunchedEffect(accountShare) {
+        val current = accountShare ?: return@LaunchedEffect
         try {
             shared = readShare(current.intent)
             problem = null
         } catch (e: CaptureInputException) {
             problem = e.problem
+            vm.incomingShare.compareAndSet(current, null)
         } catch (_: RuntimeException) {
             problem = CaptureProblem.UNREADABLE
-        } finally {
             vm.incomingShare.compareAndSet(current, null)
         }
+    }
+    LaunchedEffect(history) {
+        if (history) { if (voice.recording) voice.discard() else voice.stopPlayback() }
     }
     LaunchedEffect(history, rows.count { it.state == "sent" }) { if (history) load() }
 
@@ -131,8 +135,8 @@ internal fun CaptureScreen(owner: UUID, vm: AppViewModel, history: Boolean, modi
                         val original = note
                         enqueue({ repository.enqueue(owner, CaptureSource.CHAT_TEXT, text = original) }, { note = "" })
                     }) { Text(stringResource(R.string.capture_send)) }
-                    VoiceCapture(busy, sentAudio) { file ->
-                        enqueue({ repository.enqueue(owner, CaptureSource.CHAT_VOICE, recording = file) }, { sentAudio++ })
+                    VoiceCapture(voice, busy) { file ->
+                        enqueue({ repository.enqueue(owner, CaptureSource.CHAT_VOICE, recording = file) }, voice::discard)
                     }
                 } else {
                     TextButton(enabled = !loading, onClick = { load() }) {
@@ -169,7 +173,7 @@ internal fun CaptureScreen(owner: UUID, vm: AppViewModel, history: Boolean, modi
     }
     shared?.let { share ->
         AlertDialog(
-            onDismissRequest = { if (!busy) shared = null },
+            onDismissRequest = { if (!busy) vm.incomingShare.compareAndSet(accountShare, null) },
             title = { Text(stringResource(R.string.capture_share_title)) },
             text = {
                 Column {
@@ -183,12 +187,12 @@ internal fun CaptureScreen(owner: UUID, vm: AppViewModel, history: Boolean, modi
                 TextButton(enabled = !busy, onClick = {
                     enqueue(
                         { repository.enqueue(owner, share.content.source, share.content.text, share.content.url, share.files) },
-                        { if (shared === share) shared = null },
+                        { vm.incomingShare.compareAndSet(accountShare, null) },
                     )
                 }) { Text(stringResource(R.string.capture_send)) }
             },
             dismissButton = {
-                TextButton(enabled = !busy, onClick = { shared = null }) {
+                TextButton(enabled = !busy, onClick = { vm.incomingShare.compareAndSet(accountShare, null) }) {
                     Text(stringResource(R.string.action_cancel))
                 }
             },

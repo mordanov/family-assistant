@@ -1557,12 +1557,14 @@ nor its APIs grant access to members' private conversations or records.
 Android capture delivery is separate from server processing. On send, Android
 copies attachments to private device storage and commits the original input
 and an idempotency key to Room. WorkManager sends the attachments before the
-capture, reusing the same keys after a restart or retry. Local delivery moves
+capture, checkpointing each uploaded attachment and reusing the same keys after
+a restart or retry. Local delivery moves
 from waiting to sending, then to received, back to waiting on a transient
 failure, or to not sent when retries are exhausted or the server rejects the
 input. The member can retry a failed delivery. Android only reads or sends
 queued data for the active device enrollment; a new enrollment does not
-inherit it. Capture history reads server processing status separately.
+inherit it; local data for the previous enrollment is removed. Capture history
+reads server processing status separately.
 
 ## 12.6. UI quality
 

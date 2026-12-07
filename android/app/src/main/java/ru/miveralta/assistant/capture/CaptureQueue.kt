@@ -27,6 +27,7 @@ data class PendingCapture(
     val state: String = "queued",
     val problem: String? = null,
     val serverId: String? = null,
+    val uploaded: String = "[]",
 )
 
 @Dao
@@ -41,6 +42,12 @@ internal interface CaptureDao {
 
     @Query("SELECT id FROM PendingCapture WHERE owner = :owner AND state IN ('queued', 'uploading')")
     suspend fun unsent(owner: String): List<String>
+
+    @Query("DELETE FROM PendingCapture WHERE owner != :activeOwner")
+    suspend fun deleteOtherEnrollments(activeOwner: String)
+
+    @Query("UPDATE PendingCapture SET uploaded = :uploaded WHERE owner = :owner AND id = :id")
+    suspend fun checkpoint(owner: String, id: String, uploaded: String)
 
     @Query(
         """UPDATE PendingCapture SET state = :state, problem = :problem, serverId = :serverId
@@ -61,10 +68,14 @@ internal suspend fun deliverCapture(
     row: PendingCapture,
     upload: suspend (key: String, index: Int, format: AttachmentFormat) -> UUID,
     submit: suspend (key: String, body: CaptureCreate) -> UUID,
+    checkpoint: suspend (List<UUID>) -> Unit = {},
 ): UUID {
-    val ids = Json.decodeFromString<List<String>>(row.attachments).mapIndexed { index, type ->
+    val types = Json.decodeFromString<List<String>>(row.attachments)
+    val ids = Json.decodeFromString<List<String>>(row.uploaded).map(UUID::fromString).toMutableList()
+    for (index in ids.size until types.size) {
         val key = UUID.nameUUIDFromBytes("${row.id}/attachment/$index".encodeToByteArray())
-        upload(key.toString(), index, attachmentFormat(type))
+        ids += upload(key.toString(), index, attachmentFormat(types[index]))
+        checkpoint(ids.toList())
     }
     return submit(
         row.id,

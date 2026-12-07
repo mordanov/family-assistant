@@ -4,6 +4,8 @@ import java.io.IOException
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -42,5 +44,32 @@ class CaptureDeliveryTest {
         assertEquals(1, captures.size)
         assertEquals(delivered, captures.getValue(row.id).second)
         assertEquals(files.values.toList(), captures.getValue(row.id).first.attachmentIds)
+    }
+
+    @Test
+    fun restartedWorkerOnlyUploadsFilesWithoutACheckpoint() = runTest {
+        val alreadyUploaded = UUID.randomUUID()
+        val missingFile = UUID.randomUUID()
+        val row = PendingCapture(
+            UUID.randomUUID().toString(), UUID.randomUUID().toString(), CaptureSource.SHARE_FILE.name,
+            null, null, Instant.now().toString(), """["application/pdf","image/png"]""",
+            uploaded = Json.encodeToString(listOf(alreadyUploaded.toString())),
+        )
+        var progress: List<UUID>? = null
+        val captureId = UUID.randomUUID()
+        val delivered = deliverCapture(
+            row,
+            upload = { _, index, _ ->
+                assertEquals(1, index)
+                missingFile
+            },
+            submit = { _, body ->
+                assertEquals(listOf(alreadyUploaded, missingFile), body.attachmentIds)
+                captureId
+            },
+            checkpoint = { progress = it },
+        )
+        assertEquals(captureId, delivered)
+        assertEquals(listOf(alreadyUploaded, missingFile), progress)
     }
 }
