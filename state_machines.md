@@ -192,7 +192,7 @@
 **States:** loading, loaded, unavailable\
 **Initial:** empty and scoped to the current device owner\
 **Transitions:**
-- Opening Notifications loads reminders, preferences and delivery history; a notification deep link requests history filtered by that ID and moves its target indicator through none/loading/found/not-found.
+- Opening Notifications loads reminders, preferences and delivery history; each valid notification link is a distinct event, including repeated identical IDs, and requests history filtered by that target while moving its indicator through none/loading/found/not-found.
 - Timezone and quiet-hour edits remain local until saved; push-disabled and permission-denied guidance are shown without disabling the rest of the app.
 - Reminder actions use a fresh idempotency key.
 - Permission denial registers a null token and leaves capture/chat usable; a granted permission registers the FCM token only when Firebase is configured.

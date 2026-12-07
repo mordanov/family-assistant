@@ -110,6 +110,14 @@ internal data class NotificationUiState(
 
 internal enum class NotificationTargetStatus { NONE, LOADING, FOUND, NOT_FOUND }
 
+internal data class NotificationOpenEvent(val notificationId: UUID, val sequence: Long)
+
+internal class NotificationOpenEvents {
+    private var sequence = 0L
+
+    fun next(notificationId: UUID) = NotificationOpenEvent(notificationId, ++sequence)
+}
+
 internal fun notificationTargetStatus(
     targetId: UUID?,
     history: List<NotificationHistoryItem>,
@@ -580,7 +588,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal val notifications: StateFlow<NotificationUiState> = _notifications.asStateFlow()
     private val _recipes = MutableStateFlow(RecipeUiState())
     internal val recipes: StateFlow<RecipeUiState> = _recipes.asStateFlow()
-    internal val notificationId = MutableStateFlow<UUID?>(null)
+    private val notificationOpenEvents = NotificationOpenEvents()
+    private val _notificationOpenEvent = MutableStateFlow<NotificationOpenEvent?>(null)
+    internal val notificationOpenEvent: StateFlow<NotificationOpenEvent?> =
+        _notificationOpenEvent.asStateFlow()
     internal val incomingShare = MutableStateFlow<IncomingShare?>(null)
 
     /** Null means the device is not enrolled; the UI shows enrollment. */
@@ -594,7 +605,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (incomingShare.value?.owner != owner) incomingShare.value = null
                 captures.recover()
                 if (owner != conversationOwner) {
-                    if (conversationOwner != null) notificationId.value = null
+                    if (conversationOwner != null) _notificationOpenEvent.value = null
                     conversationOwner = owner
                     conversationJob?.cancel()
                     searchJob?.cancel()
@@ -625,11 +636,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     internal fun receiveNotification(intent: Intent): Boolean {
-        notificationId.value = notificationIdFromIntent(intent.action, intent.data)
-        return notificationId.value != null
+        val notificationId = notificationIdFromIntent(intent.action, intent.data)
+        _notificationOpenEvent.value = notificationId?.let(notificationOpenEvents::next)
+        return notificationId != null
     }
 
-    internal fun refreshNotifications(owner: UUID, notificationId: UUID? = this.notificationId.value) {
+    internal fun refreshNotifications(
+        owner: UUID,
+        notificationId: UUID? = notificationOpenEvent.value?.notificationId,
+    ) {
         if (session.value?.me?.device?.id != owner) return
         notificationJob?.cancel()
         _notifications.value = _notifications.value.copy(

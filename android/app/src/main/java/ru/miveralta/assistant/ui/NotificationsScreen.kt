@@ -38,6 +38,7 @@ import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.launch
 import ru.miveralta.assistant.AppViewModel
+import ru.miveralta.assistant.NotificationOpenEvent
 import ru.miveralta.assistant.R
 import ru.miveralta.assistant.NotificationTargetStatus
 import ru.miveralta.assistant.notificationTargetStatus
@@ -147,10 +148,12 @@ internal fun NotificationTargetNotice(status: NotificationTargetStatus) {
 @Composable
 internal fun NotificationRefreshEffect(
     owner: java.util.UUID,
-    notificationId: java.util.UUID?,
+    notificationEvent: NotificationOpenEvent?,
     refresh: (java.util.UUID, java.util.UUID?) -> Unit,
 ) {
-    LaunchedEffect(owner, notificationId) { refresh(owner, notificationId) }
+    LaunchedEffect(owner, notificationEvent?.sequence) {
+        refresh(owner, notificationEvent?.notificationId)
+    }
 }
 
 @Composable
@@ -168,8 +171,8 @@ internal fun NotificationsScreen(
             context,
             Manifest.permission.POST_NOTIFICATIONS,
         ) == PackageManager.PERMISSION_GRANTED
-    val notificationId by viewModel.notificationId.collectAsState()
-    NotificationRefreshEffect(owner, notificationId) { targetOwner, targetId ->
+    val notificationEvent by viewModel.notificationOpenEvent.collectAsState()
+    NotificationRefreshEffect(owner, notificationEvent) { targetOwner, targetId ->
         viewModel.refreshNotifications(targetOwner, targetId)
     }
 

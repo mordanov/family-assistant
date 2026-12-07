@@ -67,15 +67,15 @@ internal fun HomeScreen(
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val incomingShare by viewModel.incomingShare.collectAsState()
-    val notificationId by viewModel.notificationId.collectAsState()
+    val notificationEvent by viewModel.notificationOpenEvent.collectAsState()
     var destination by remember { mutableStateOf(HomeDestination.CHAT) }
     var confirmLogout by remember { mutableStateOf(false) }
 
     LaunchedEffect(incomingShare?.owner) {
         if (incomingShare?.owner == me.device.id) destination = HomeDestination.CHAT
     }
-    LaunchedEffect(notificationId) {
-        if (notificationId != null) destination = HomeDestination.NOTIFICATIONS
+    LaunchedEffect(notificationEvent?.sequence) {
+        if (notificationEvent != null) destination = HomeDestination.NOTIFICATIONS
     }
 
     ModalNavigationDrawer(

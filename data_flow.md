@@ -82,6 +82,6 @@
 **Shape at each step:** `Conversation` plus paginated `Message`; typed `Interaction`/relationship resolutions; `SearchRequest` → `Page<SearchHit>` → authorized `Capture`.\
 **Source:** `android/app/src/main/java/ru/miveralta/assistant/conversation/ConversationRepository.kt:14-83`; `android/app/src/main/java/ru/miveralta/assistant/AppViewModel.kt:28-245`; `android/app/src/main/java/ru/miveralta/assistant/ui/{ChatScreen,InboxScreen,SearchScreen}.kt`; `backend/app/api/v1/member.py:79-151,395-470`.
 
-The Android owner-scoped view model also loads notification preferences/history/reminders and private recipe drafts/search results; it clears these states on device-owner change. Notification permission revocation clears the token registration, and notification deep links carry only an opaque ID into the authenticated history view.
+The Android owner-scoped view model also loads notification preferences/history/reminders and private recipe drafts/search results; it clears these states on device-owner change. Notification permission revocation clears the token registration, and every valid notification deep link emits a new navigation/refresh event—even for a repeated ID—while carrying only the opaque ID into the authenticated history view.
 
 **Scope note:** These are representative flows, not a complete inventory. External action execution is not established by the cited conversation paths.
