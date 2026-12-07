@@ -14,7 +14,9 @@ class Environment(StrEnum):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="MIVERALTA_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="MIVERALTA_", env_file=".env", extra="ignore", hide_input_in_errors=True
+    )
 
     environment: Environment = Environment.LOCAL
     database_url: str = "postgresql+asyncpg://assistant:assistant@localhost:55433/assistant"
@@ -31,6 +33,10 @@ class Settings(BaseSettings):
     admin_static_dir: Path | None = None
     attachment_dir: Path = Path("data/attachments")
     attachment_max_bytes: int = Field(default=25 * 1024 * 1024, ge=1, le=100 * 1024 * 1024)
+    ai_enabled: bool = False
+    openai_api_key: SecretStr | None = None
+    openai_extraction_model: str | None = None
+    openai_transcription_model: str | None = None
 
     enrollment_ttl_seconds: int = 600
     enrollment_poll_interval_seconds: int = 3
@@ -39,7 +45,14 @@ class Settings(BaseSettings):
     admin_session_ttl_seconds: int = 8 * 3600
 
     @field_validator(
-        "probe_token", "secret_key", "admin_username", "admin_bootstrap_password", mode="before"
+        "probe_token",
+        "secret_key",
+        "admin_username",
+        "admin_bootstrap_password",
+        "openai_api_key",
+        "openai_extraction_model",
+        "openai_transcription_model",
+        mode="before",
     )
     @classmethod
     def _blank_token_is_unset(cls, value: object) -> object:
@@ -47,6 +60,12 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_secrets(self) -> "Settings":
+        if self.ai_enabled and not (
+            self.openai_api_key and self.openai_extraction_model and self.openai_transcription_model
+        ):
+            raise ValueError(
+                "AI requires an OpenAI key and explicit extraction and transcription models"
+            )
         if self.environment is Environment.PRODUCTION and self.probe_token is not None:
             raise ValueError("MIVERALTA_PROBE_TOKEN must not be set in production")
         if self.environment in (Environment.STAGING, Environment.PRODUCTION):

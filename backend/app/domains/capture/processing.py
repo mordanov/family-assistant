@@ -12,9 +12,16 @@ from sqlalchemy.orm import load_only
 
 from app.api.v1.schemas.assistant import CaptureOriginal
 from app.core.clock import utcnow
-from app.domains.capture import service
-from app.domains.capture.models import CaptureRow, Interpretation, ProcessingRun
+from app.domains.capture import conversation, service
+from app.domains.capture.assistant_types import AssistantReply, ProviderFailure, RecentMessage
+from app.domains.capture.models import (
+    CaptureRow,
+    ConversationMessage,
+    Interpretation,
+    ProcessingRun,
+)
 from app.domains.identity.content_access import ContentAccess
+from app.domains.identity.models import Family
 from app.domains.jobs import queue
 from app.domains.jobs.models import Job
 from app.infrastructure.db import Database
@@ -27,12 +34,17 @@ class CaptureWork:
     capture_id: UUID
     version: str
     original: CaptureOriginal
+    recent: tuple[RecentMessage, ...] = ()
+    reply_to: str | None = None
+    timezone: str = "Europe/Madrid"
 
 
 @dataclass(frozen=True, slots=True)
 class ProcessingResult:
     status: Literal["processed", "needs_review"]
     interpretation: dict[str, Any]
+    transcript: str | None = None
+    reply: AssistantReply | None = None
 
 
 Processor = Callable[[CaptureWork], Awaitable[ProcessingResult]]
@@ -42,6 +54,19 @@ async def intake(_: CaptureWork) -> ProcessingResult:
     return ProcessingResult("needs_review", {"disposition": "awaiting_interpretation"})
 
 
+class _Deferred:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class _Superseded:
+    capture_id: UUID
+
+
+def _superseded_result() -> ProcessingResult:
+    return ProcessingResult("needs_review", {"disposition": "superseded"})
+
+
 def _job_scope(job: Job) -> tuple[UUID, ContentAccess]:
     return (
         UUID(job.payload["run_id"]),
@@ -49,7 +74,11 @@ def _job_scope(job: Job) -> tuple[UUID, ContentAccess]:
     )
 
 
-async def _begin(db: AsyncSession, job: Job, token: UUID) -> CaptureWork | None:
+async def _begin(
+    db: AsyncSession,
+    job: Job,
+    token: UUID,
+) -> CaptureWork | _Deferred | _Superseded | None:
     lease = await db.scalar(
         select(Job.id)
         .where(Job.id == job.id, Job.lease_token == token, Job.lease_until > utcnow())
@@ -71,10 +100,37 @@ async def _begin(db: AsyncSession, job: Job, token: UUID) -> CaptureWork | None:
     if pair is None:
         return None
     run, capture = pair
+    if await conversation.is_superseded(db, capture):
+        return _Superseded(capture.id)
+    seq = await db.scalar(
+        select(ConversationMessage.seq).where(
+            ConversationMessage.capture_id == capture.id,
+            ConversationMessage.role == "user",
+        )
+    )
+    if seq is not None:
+        earlier = await db.scalar(
+            select(ConversationMessage.id)
+            .join(CaptureRow, CaptureRow.id == ConversationMessage.capture_id)
+            .where(
+                ConversationMessage.conversation_id == capture.conversation_id,
+                ConversationMessage.role == "user",
+                ConversationMessage.seq < seq,
+                CaptureRow.status.in_(("received", "processing")),
+            )
+            .limit(1)
+        )
+        if earlier is not None:
+            await queue.defer(db, job.id, token, utcnow())
+            return _Deferred()
     run.status = capture.status = "processing"
     capture.updated_at = utcnow()
     snapshot = await service.view(db, access, capture)
-    return CaptureWork(capture.id, run.version, snapshot.original)
+    recent, reply_to = await conversation.context(db, access, capture, seq)
+    timezone = await db.scalar(select(Family.timezone).where(Family.id == access.family_id))
+    return CaptureWork(
+        capture.id, run.version, snapshot.original, recent, reply_to, timezone or "Europe/Madrid"
+    )
 
 
 async def _project(
@@ -89,7 +145,11 @@ async def _project(
     rows = await db.execute(
         select(ProcessingRun, CaptureRow)
         .join(CaptureRow, CaptureRow.id == ProcessingRun.capture_id)
-        .options(load_only(CaptureRow.id, CaptureRow.family_id, CaptureRow.owner_id))
+        .options(
+            load_only(
+                CaptureRow.id, CaptureRow.family_id, CaptureRow.owner_id, CaptureRow.conversation_id
+            )
+        )
         .where(
             ProcessingRun.id == run_id,
             CaptureRow.family_id == access.family_id,
@@ -108,8 +168,23 @@ async def _project(
         capture.failure_code = job.last_error or "processing_failed"
         capture.failure_retryable = capture.failure_code != "capture_unavailable"
     elif job.status == "completed" and result is not None:
+        reply = result.reply
+        if reply is not None:
+            await conversation.lock_thread(db, capture.conversation_id)
+            if await conversation.is_superseded(db, capture):
+                result, reply = _superseded_result(), None
+            else:
+                await conversation.cancel_superseded_prompts(db, capture, reply.supersedes_seq)
         run.status = capture.status = result.status
         db.add(Interpretation(run_id=run.id, result=result.interpretation))
+        if result.transcript is not None:
+            capture.transcript = result.transcript
+        if reply is not None:
+            message = await conversation.append(
+                db, capture, "assistant", reply.text, supersedes_seq=reply.supersedes_seq
+            )
+            if reply.asks:
+                await conversation.add_prompt(db, message, reply.text, list(reply.options))
     else:
         return
     capture.updated_at = now
@@ -144,19 +219,32 @@ async def process_once(
         work = await _begin(db, job, token)
         await db.commit()
 
-    if (expires_at - utcnow()).total_seconds() <= timeout_seconds:
+    if isinstance(work, _Deferred):
+        return True
+    now = utcnow()
+    if (expires_at - now).total_seconds() <= timeout_seconds:
+        async with database.sessionmaker() as db:
+            deferred = await queue.defer(db, job.id, token, now)
+            if deferred is not None:
+                await _project(db, deferred, now)
+            await db.commit()
         return True
 
     result = None
     error = None
+    retry_now = True
     if work is None:
         error = "capture_unavailable"
+    elif isinstance(work, _Superseded):
+        result = _superseded_result()
     else:
         try:
             async with asyncio.timeout(timeout_seconds):
                 result = await processor(work)
         except TimeoutError:
             error = "processing_timeout"
+        except ProviderFailure as exc:
+            error, retry_now = exc.code, exc.retry_now
         except Exception:
             # Provider exceptions may contain input or credentials.
             error = "processing_error"
@@ -174,7 +262,12 @@ async def process_once(
                 result, error = None, "capture_unavailable"
         now = utcnow()
         finished = await queue.finish(
-            db, job.id, token, now, error=error, retryable=error != "capture_unavailable"
+            db,
+            job.id,
+            token,
+            now,
+            error=error,
+            retryable=retry_now and error != "capture_unavailable",
         )
         if finished is not None:
             await _project(db, finished, now, result)

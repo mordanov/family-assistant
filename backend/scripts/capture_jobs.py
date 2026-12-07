@@ -3,27 +3,32 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from functools import partial
 from pathlib import Path
 from uuid import UUID
 
+import httpx
 from sqlalchemy import select
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
-from app.domains.capture.processing import process_once, schedule_once
+from app.domains.capture.assistant import Assistant
+from app.domains.capture.processing import Processor, intake, process_once, schedule_once
 from app.domains.capture.service import reprocess
 from app.domains.identity.content_access import ContentAccess
 from app.domains.jobs.models import Job
 from app.infrastructure.db import Database
+from app.infrastructure.openai_capture import OpenAICapture
 
 logger = logging.getLogger("miveralta.jobs")
 HEARTBEAT = Path("/tmp/miveralta-capture-jobs.heartbeat")  # noqa: S108
 
 
-async def _loop(database: Database, mode: str) -> None:
-    step: Callable[[Database], Awaitable[int | bool]] = (
-        process_once if mode == "worker" else schedule_once
+async def _loop(database: Database, mode: str, processor: Processor = intake) -> None:
+    step = (
+        partial(process_once, processor=processor, timeout_seconds=45, lease_seconds=60)
+        if mode == "worker"
+        else schedule_once
     )
     while True:
         try:
@@ -39,12 +44,41 @@ async def _loop(database: Database, mode: str) -> None:
             await asyncio.sleep(0.1 if count else (1 if mode == "worker" else 5))
 
 
+async def _worker(database: Database, settings: Settings) -> None:
+    if not settings.ai_enabled:
+        await _loop(database, "worker")
+        return
+    key = settings.openai_api_key
+    extraction = settings.openai_extraction_model
+    transcription = settings.openai_transcription_model
+    assert key and extraction and transcription
+    async with httpx.AsyncClient(
+        base_url="https://api.openai.com/v1/",
+        timeout=35,
+        trust_env=False,
+    ) as client:
+        adapter = OpenAICapture(client, key.get_secret_value(), extraction, transcription)
+        await _loop(
+            database,
+            "worker",
+            Assistant(
+                adapter,
+                settings.attachment_dir,
+                extraction_model=extraction,
+                transcription_model=transcription,
+            ),
+        )
+
+
 async def _run(args: argparse.Namespace) -> None:
     settings = get_settings()
     configure_logging(settings.log_level)
     database = Database(settings.database_url)
     try:
-        if args.mode in ("worker", "scheduler"):
+        if args.mode == "worker":
+            await _worker(database, settings)
+            return
+        if args.mode == "scheduler":
             await _loop(database, args.mode)
             return
         async with database.sessionmaker() as db:

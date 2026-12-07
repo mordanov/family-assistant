@@ -10,11 +10,12 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.api.v1.schemas.assistant import CaptureSource, CaptureStatus
+from app.api.v1.schemas.assistant import CaptureSource, CaptureStatus, InteractionStatus
 from app.api.v1.schemas.common import Visibility
 from app.core.clock import utcnow
 from app.core.ids import uuid7
@@ -103,3 +104,58 @@ class Interpretation(Base):
     )
     result: Mapped[dict[str, Any]] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ConversationMessage(Base):
+    __tablename__ = "conversation_messages"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "seq"),
+        Index(
+            "uq_conversation_messages_capture_user",
+            "capture_id",
+            unique=True,
+            postgresql_where=text("role = 'user'"),
+        ),
+        Index("ix_conversation_messages_capture_id", "capture_id"),
+        CheckConstraint("role IN ('user', 'assistant')", name="role"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    conversation_id: Mapped[UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE")
+    )
+    capture_id: Mapped[UUID] = mapped_column(ForeignKey("captures.id", ondelete="CASCADE"))
+    seq: Mapped[int]
+    role: Mapped[str] = mapped_column(String(9))
+    text: Mapped[str | None] = mapped_column(Text)
+    supersedes_seq: Mapped[int | None]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PendingInteraction(Base):
+    __tablename__ = "pending_interactions"
+    __table_args__ = (
+        CheckConstraint("type IN ('clarification', 'choice')", name="type"),
+        CheckConstraint("status IN ('pending', 'resolved', 'cancelled')", name="status"),
+        Index("ix_pending_interactions_conversation_id_id", "conversation_id", "id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    conversation_id: Mapped[UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE")
+    )
+    message_id: Mapped[UUID] = mapped_column(
+        ForeignKey("conversation_messages.id", ondelete="CASCADE"), unique=True
+    )
+    response_capture_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("captures.id", ondelete="SET NULL"), unique=True
+    )
+    type: Mapped[str] = mapped_column(String(16))
+    status: Mapped[InteractionStatus] = mapped_column(String(10))
+    prompt: Mapped[str] = mapped_column(Text)
+    options: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    resolution: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    resolution_key: Mapped[UUID | None]
+    resolution_hash: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

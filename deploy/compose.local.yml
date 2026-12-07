@@ -49,7 +49,14 @@ services:
 
   worker:
     build: *api-build
-    environment: *api-env
+    environment:
+      <<: *api-env
+      MIVERALTA_AI_ENABLED: ${MIVERALTA_AI_ENABLED:-false}
+      MIVERALTA_OPENAI_API_KEY: ${MIVERALTA_OPENAI_API_KEY:-}
+      MIVERALTA_OPENAI_EXTRACTION_MODEL: ${MIVERALTA_OPENAI_EXTRACTION_MODEL:-}
+      MIVERALTA_OPENAI_TRANSCRIPTION_MODEL: ${MIVERALTA_OPENAI_TRANSCRIPTION_MODEL:-}
+    volumes:
+      - attachments:/app/data/attachments:ro
     command: ["python", "-m", "scripts.capture_jobs", "worker"]
     depends_on: *migrated
     healthcheck: &job-health
