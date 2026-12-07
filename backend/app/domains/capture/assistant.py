@@ -212,8 +212,15 @@ def _time_proposals(
                     ALTERNATIVE_BEFORE.search(before) or ALTERNATIVE_AFTER.match(after)
                 )
                 remaining = f"{before} {after}"
+        series_phrase = bool(SERIES_WORDS.search(turn.text))
+        supported_recurrence = bool(output.intents) and all(
+            item.intent == "reminder.create" and item.recurrence_frequency is not None
+            for item in output.intents
+        )
         competing_time = bool(
-            EXTRA_TIME.search(remaining) or adjacent_alternative or SERIES_WORDS.search(turn.text)
+            EXTRA_TIME.search(remaining)
+            or adjacent_alternative
+            or (series_phrase and not supported_recurrence)
         )
         for intent in output.intents:
             phrase = intent.temporal_phrase

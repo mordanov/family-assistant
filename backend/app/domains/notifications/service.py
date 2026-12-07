@@ -9,16 +9,133 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.schemas.common import Page
-from app.api.v1.schemas.notifications import ReminderAction, ReminderCreate, ReminderView
+from app.api.v1.schemas.notifications import (
+    NotificationPreferencePatch,
+    NotificationPreferenceView,
+    PushDeviceRegistration,
+    PushDeviceRegistrationView,
+    ReminderAction,
+    ReminderCreate,
+    ReminderView,
+)
 from app.core.clock import utcnow
 from app.core.errors import ApiError, ErrorCode
 from app.domains.capture.models import CaptureRow
 from app.domains.identity.content_access import ContentAccess
-from app.domains.identity.models import User
-from app.domains.notifications.models import ReminderActionReceiptRow, ReminderRow
+from app.domains.identity.models import Device, Family, User
+from app.domains.notifications.models import (
+    NotificationPreferenceRow,
+    PushRegistrationRow,
+    ReminderActionReceiptRow,
+    ReminderRow,
+)
 from app.domains.temporal import localize
 
 RecurrenceFrequency = Literal["daily", "weekly"]
+
+
+async def notification_preferences(
+    db: AsyncSession, access: ContentAccess
+) -> NotificationPreferenceView:
+    row = await db.get(NotificationPreferenceRow, access.member_id)
+    if row is not None and row.family_id == access.family_id:
+        return NotificationPreferenceView(
+            push_enabled=row.push_enabled,
+            timezone=row.timezone,
+            quiet_start=row.quiet_start,
+            quiet_end=row.quiet_end,
+        )
+    family = await db.get(Family, access.family_id)
+    if family is None:
+        raise ApiError(404, ErrorCode.NOT_FOUND, "Not found")
+    return NotificationPreferenceView(
+        push_enabled=False,
+        timezone=family.timezone,
+        quiet_start=None,
+        quiet_end=None,
+    )
+
+
+async def update_notification_preferences(
+    db: AsyncSession, access: ContentAccess, request: NotificationPreferencePatch
+) -> NotificationPreferenceView:
+    row = await db.get(NotificationPreferenceRow, access.member_id, with_for_update=True)
+    if row is not None and row.family_id != access.family_id:
+        raise ApiError(404, ErrorCode.NOT_FOUND, "Not found")
+    if row is None:
+        row = NotificationPreferenceRow(
+            member_id=access.member_id,
+            family_id=access.family_id,
+            push_enabled=request.push_enabled,
+            timezone=request.timezone,
+            quiet_start=request.quiet_start,
+            quiet_end=request.quiet_end,
+        )
+        db.add(row)
+    else:
+        row.push_enabled = request.push_enabled
+        row.timezone = request.timezone
+        row.quiet_start = request.quiet_start
+        row.quiet_end = request.quiet_end
+    await db.flush()
+    return NotificationPreferenceView(
+        push_enabled=row.push_enabled,
+        timezone=row.timezone,
+        quiet_start=row.quiet_start,
+        quiet_end=row.quiet_end,
+    )
+
+
+async def register_push_device(
+    db: AsyncSession,
+    access: ContentAccess,
+    device_id: UUID,
+    request: PushDeviceRegistration,
+) -> PushDeviceRegistrationView:
+    device = await db.scalar(
+        select(Device).where(
+            Device.id == device_id,
+            Device.status == "active",
+            Device.user_id == access.member_id,
+        )
+    )
+    if device is None:
+        raise ApiError(404, ErrorCode.NOT_FOUND, "Not found")
+    row = await db.scalar(
+        select(PushRegistrationRow)
+        .where(PushRegistrationRow.device_id == device_id)
+        .with_for_update()
+    )
+    if request.token is not None:
+        previous = await db.scalar(
+            select(PushRegistrationRow)
+            .where(
+                PushRegistrationRow.token == request.token,
+                PushRegistrationRow.device_id != device_id,
+            )
+            .with_for_update()
+        )
+        if previous is not None:
+            previous.status = "disabled"
+            previous.token = None
+    if row is None:
+        row = PushRegistrationRow(
+            family_id=access.family_id,
+            member_id=access.member_id,
+            device_id=device_id,
+            token=request.token,
+            permission=request.permission,
+            status="enabled",
+        )
+        db.add(row)
+    else:
+        row.family_id = access.family_id
+        row.member_id = access.member_id
+        row.token = request.token
+        row.permission = request.permission
+        row.status = "enabled"
+    await db.flush()
+    return PushDeviceRegistrationView(permission=row.permission, status=row.status)
 
 
 def _view(row: ReminderRow) -> ReminderView:

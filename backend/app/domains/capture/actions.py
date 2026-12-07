@@ -6,6 +6,7 @@ from re import search
 from typing import Any, Literal
 from unicodedata import normalize
 from uuid import NAMESPACE_URL, UUID, uuid5
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
@@ -24,6 +25,7 @@ from app.api.v1.schemas.assistant import (
 )
 from app.api.v1.schemas.common import RecordRef
 from app.api.v1.schemas.ideas import IdeaCreate
+from app.api.v1.schemas.notifications import ReminderCreate, ReminderRecurrence
 from app.api.v1.schemas.shopping import ShoppingItemCreate
 from app.api.v1.schemas.tasks import TaskAssignmentConfirmation, TaskCreate, TaskPatch
 from app.api.v1.schemas.trips import TripCreate
@@ -43,6 +45,7 @@ from app.domains.ideas import service as idea_service
 from app.domains.identity import audit
 from app.domains.identity.content_access import ContentAccess
 from app.domains.identity.models import ROLE_MEMBER, User
+from app.domains.notifications import service as notification_service
 from app.domains.shopping import service as shopping_service
 from app.domains.tasks import service as task_service
 from app.domains.temporal import Resolution as TemporalResolution
@@ -105,16 +108,57 @@ class TaskAssignment(BaseModel):
         )
 
 
+class ReminderConfirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    intent: Literal["reminder.create"] = "reminder.create"
+    policy: Literal["confirm-reminder-v1"] = "confirm-reminder-v1"
+    family: UUID
+    owner: UUID
+    reminder: ReminderCreate
+    locale: Literal["en", "ru"]
+
+    @model_validator(mode="after")
+    def _reminder_is_owner_scoped(self) -> "ReminderConfirmation":
+        if (
+            self.reminder.recipient_type == "member"
+            and self.reminder.recipient_member_id != self.owner
+        ):
+            raise ValueError("private reminders must belong to their authenticated owner")
+        return self
+
+    @property
+    def summary(self) -> str:
+        title = self.reminder.title
+        local_due = self.reminder.due_at.astimezone(ZoneInfo(self.reminder.timezone))
+        recipient = "Just me" if self.reminder.recipient_type == "member" else "Family"
+        if self.locale == "ru":
+            recipient = "Только мне" if recipient == "Just me" else "Семье"
+            return (
+                f"Создать напоминание «{title}» для {recipient} "
+                f"на {local_due:%d.%m.%Y %H:%M} ({self.reminder.timezone})."
+            )
+        return (
+            f"Create reminder “{title}” for {recipient} at "
+            f"{local_due:%Y-%m-%d %H:%M} ({self.reminder.timezone})."
+        )
+
+
 class StaleAction(ApiError):
     def __init__(self) -> None:
         super().__init__(409, ErrorCode.INTERACTION_STALE, "Action no longer matches confirmation")
 
 
-def snapshot(row: PendingInteraction) -> ShareNote | TaskAssignment:
+ActionSnapshot = ShareNote | TaskAssignment | ReminderConfirmation
+
+
+def snapshot(row: PendingInteraction) -> ActionSnapshot:
     if row.action_snapshot is None:
         raise ValueError("confirmation is missing its action snapshot")
     if row.action_snapshot["intent"] == "task.create":
         return TaskAssignment.model_validate(row.action_snapshot)
+    if row.action_snapshot["intent"] == "reminder.create":
+        return ReminderConfirmation.model_validate(row.action_snapshot)
     return ShareNote.model_validate(row.action_snapshot)
 
 
@@ -133,7 +177,7 @@ def preview(row: PendingInteraction) -> ProposedAction:
                 else "Your family (was only you)",
             ),
         ]
-    else:
+    elif isinstance(action, TaskAssignment):
         details = [
             ActionDetail(
                 label="Задача" if action.locale == "ru" else "Task",
@@ -183,6 +227,37 @@ def preview(row: PendingInteraction) -> ProposedAction:
                     value="Текущая заметка" if action.locale == "ru" else "Current capture",
                 )
             )
+    else:
+        details = [
+            ActionDetail(
+                label="Reminder" if action.locale == "en" else "Напоминание",
+                value=action.reminder.title,
+            ),
+            ActionDetail(
+                label="When" if action.locale == "en" else "Когда",
+                value=action.reminder.due_at.astimezone(
+                    ZoneInfo(action.reminder.timezone)
+                ).strftime("%Y-%m-%d %H:%M")
+                + f" ({action.reminder.timezone})",
+            ),
+            ActionDetail(
+                label="Recipient" if action.locale == "en" else "Получатель",
+                value="Just me" if action.reminder.recipient_type == "member" else "Family",
+            ),
+        ]
+        if action.reminder.recurrence is not None:
+            recurrence = action.reminder.recurrence
+            days = ", ".join(str(day) for day in recurrence.weekdays)
+            details.append(
+                ActionDetail(
+                    label="Repeats" if action.locale == "en" else "Повтор",
+                    value=(
+                        recurrence.frequency
+                        if recurrence.frequency == "daily"
+                        else f"weekly on ISO weekdays {days}"
+                    ),
+                )
+            )
     return ProposedAction(
         intent=action.intent,
         summary=action.summary,
@@ -211,12 +286,19 @@ def record_view(row: PendingInteraction, now: datetime) -> ActionRecord:
                 ),
                 undo_available=False,
             )
-        else:
+        elif isinstance(action, TaskAssignment):
             result = DoneResult(
                 type="done",
                 intent=action.intent,
                 summary="Задача назначена." if action.locale == "ru" else "Task assigned.",
                 undo_available=True,
+            )
+        else:
+            result = DoneResult(
+                type="done",
+                intent=action.intent,
+                summary="Напоминание создано." if action.locale == "ru" else "Reminder scheduled.",
+                undo_available=False,
             )
     elif row.status == "resolved":
         status = "rejected"
@@ -377,6 +459,32 @@ async def stage_assignment(
     _audit(db, access, row.id, "confirmation_required", intent=action.intent)
 
 
+async def stage_reminder(
+    db: AsyncSession,
+    access: ContentAccess,
+    message: ConversationMessage,
+    action: ReminderConfirmation,
+    now: datetime,
+    expires_at: datetime,
+) -> None:
+    if action.family != access.family_id or action.owner != access.member_id:
+        raise ApiError(404, ErrorCode.NOT_FOUND, "Not found")
+    row = PendingInteraction(
+        id=uuid7(),
+        conversation_id=message.conversation_id,
+        message_id=message.id,
+        type="confirmation",
+        status="pending",
+        prompt=action.summary,
+        options=[],
+        action_snapshot=action.model_dump(mode="json"),
+        created_at=now,
+        expires_at=expires_at,
+    )
+    db.add(row)
+    _audit(db, access, row.id, "confirmation_required", intent=action.intent)
+
+
 async def lock_target(
     db: AsyncSession, access: ContentAccess, row: PendingInteraction
 ) -> CaptureRow | None:
@@ -385,6 +493,22 @@ async def lock_target(
         if action.family != access.family_id or action.owner != access.member_id:
             return None
         return None
+    if isinstance(action, ReminderConfirmation):
+        if action.family != access.family_id or action.owner != access.member_id:
+            return None
+        target_id = action.reminder.source_capture_id
+        if target_id is None:
+            return None
+        return await db.scalar(
+            select(CaptureRow)
+            .where(
+                CaptureRow.id == target_id,
+                CaptureRow.conversation_id == row.conversation_id,
+                CaptureRow.family_id == access.family_id,
+                CaptureRow.owner_id == access.member_id,
+            )
+            .with_for_update(of=CaptureRow)
+        )
     if action.family != access.family_id or action.owner != access.member_id:
         return None
     return await db.scalar(
@@ -433,7 +557,7 @@ async def decide(
             raise StaleAction()
         note.visibility = action.after
         note.updated_at = now
-    else:
+    elif isinstance(action, TaskAssignment):
         if action.family != access.family_id or action.owner != access.member_id:
             raise StaleAction()
         await task_service.create(
@@ -449,6 +573,18 @@ async def decide(
                 }
             ),
         )
+    else:
+        if (
+            action.family != access.family_id
+            or action.owner != access.member_id
+            or superseded
+            or (
+                action.reminder.source_capture_id is not None
+                and (note is None or note.id != action.reminder.source_capture_id)
+            )
+        ):
+            raise StaleAction()
+        await notification_service.create_reminder(db, access, action.reminder)
     _audit(db, access, row.id, "confirmed", key, action.intent)
     _audit(db, access, row.id, "succeeded", key, action.intent)
     return Resolution(type="confirmed", resolved_at=now)
@@ -538,6 +674,7 @@ async def execute_domain_intents(
         "task.complete",
         "shopping.add",
         "shopping.complete",
+        "reminder.create",
     }
     relevant = [
         (index, intent) for index, intent in enumerate(intents) if intent.intent in supported
@@ -556,6 +693,7 @@ async def execute_domain_intents(
     russian = bool(search(r"[А-Яа-яЁё]", source.text or ""))
     locale: Literal["en", "ru"] = "ru" if russian else "en"
     assignments: list[TaskAssignment] = []
+    reminder_confirmations: list[ReminderConfirmation] = []
     questions: list[str] = []
     summaries: list[str] = []
     fully_executed = len(relevant) == len(intents)
@@ -779,6 +917,39 @@ async def execute_domain_intents(
             else:
                 await task_service.create(db, access, key, task)
                 summaries.append("Задача добавлена." if russian else "Task saved.")
+        elif intent.intent == "reminder.create":
+            if resolution is None or resolution.kind != "instant" or resolution.instant is None:
+                questions.append(
+                    "Уточните дату и время напоминания."
+                    if russian
+                    else "Could you clarify the reminder date and time?"
+                )
+                fully_executed = False
+                continue
+            recurrence = None
+            if intent.recurrence_frequency is not None:
+                recurrence = ReminderRecurrence(
+                    frequency=intent.recurrence_frequency,
+                    weekdays=intent.recurrence_weekdays or [],
+                )
+            recipient_type = intent.recipient_type or "family"
+            request = ReminderCreate(
+                title=intent.subject,
+                due_at=resolution.instant,
+                timezone=resolution.timezone,
+                recipient_type=recipient_type,
+                recipient_member_id=access.member_id if recipient_type == "member" else None,
+                recurrence=recurrence,
+                source_capture_id=capture.id,
+            )
+            reminder_confirmations.append(
+                ReminderConfirmation(
+                    family=access.family_id,
+                    owner=access.member_id,
+                    reminder=request,
+                    locale=locale,
+                )
+            )
         elif intent.intent == "task.complete":
             target = intent.target or intent.subject
             tasks = await task_service.page(db, access, None, 100)
@@ -905,6 +1076,8 @@ async def execute_domain_intents(
     if questions:
         text = " ".join([*summaries, questions[0]])
         reply = AssistantReply(text, asks=True)
+    elif reminder_confirmations:
+        reply = AssistantReply(" ".join([*summaries, reminder_confirmations[0].summary]))
     elif assignments:
         reply = AssistantReply(" ".join([*summaries, assignments[0].summary]))
     elif summaries:
@@ -926,7 +1099,23 @@ async def execute_domain_intents(
                 db, capture, "assistant", assignment.summary
             )
             await stage_assignment(db, access, assignment_message, assignment, now, expires_at)
-    return reply, not fully_executed or bool(questions) or bool(assignments), action_outcomes
+    if reminder_confirmations:
+        from app.domains.capture import conversation
+
+        if not questions and not assignments:
+            message.text = reply.text
+            await stage_reminder(db, access, message, reminder_confirmations[0], now, expires_at)
+            additional_reminders = reminder_confirmations[1:]
+        else:
+            additional_reminders = reminder_confirmations
+        for reminder in additional_reminders:
+            reminder_message = await conversation.append(db, capture, "assistant", reminder.summary)
+            await stage_reminder(db, access, reminder_message, reminder, now, expires_at)
+    return (
+        reply,
+        not fully_executed or bool(questions) or bool(assignments) or bool(reminder_confirmations),
+        action_outcomes,
+    )
 
 
 def _audit(

@@ -110,7 +110,7 @@ class PushRegistrationRow(Base):
     device_id: Mapped[UUID] = mapped_column(
         ForeignKey("devices.id", ondelete="CASCADE"), unique=True
     )
-    token: Mapped[str] = mapped_column(Text, unique=True)
+    token: Mapped[str | None] = mapped_column(Text, unique=True)
     permission: Mapped[str] = mapped_column(String(16))
     status: Mapped[str] = mapped_column(String(16), server_default="enabled")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

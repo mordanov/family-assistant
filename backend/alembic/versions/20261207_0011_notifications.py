@@ -139,7 +139,7 @@ def upgrade() -> None:
         sa.Column("family_id", sa.Uuid(), nullable=False),
         sa.Column("member_id", sa.Uuid(), nullable=False),
         sa.Column("device_id", sa.Uuid(), nullable=False),
-        sa.Column("token", sa.Text(), nullable=False),
+        sa.Column("token", sa.Text(), nullable=True),
         sa.Column("permission", sa.String(length=16), nullable=False),
         sa.Column("status", sa.String(length=16), server_default="enabled", nullable=False),
         sa.Column(

@@ -60,6 +60,164 @@ def test_intent_contract_accepts_relevant_fields_and_rejects_irrelevant_fields()
                 "assignee_name": "Alex",
             }
         )
+    with pytest.raises(ValidationError):
+        ProposedIntent(
+            intent="reminder.create",
+            subject="Take vitamins",
+            source_phrase="Remind me tomorrow",
+            detail=None,
+            confidence=0.9,
+            referenced_seq=None,
+            temporal_phrase="tomorrow at 9:00",
+            recurrence_frequency="weekly",
+        )
+    with pytest.raises(ValidationError):
+        ProposedIntent(
+            intent="reminder.create",
+            subject="Take vitamins",
+            source_phrase="Remind me every day tomorrow at 9:00",
+            detail=None,
+            confidence=0.9,
+            referenced_seq=None,
+            temporal_phrase="tomorrow at 9:00",
+            recurrence_frequency="daily",
+            recurrence_weekdays=[1],
+        )
+
+
+async def test_reminder_intent_saves_only_after_exact_family_confirmation(
+    env: Env, tmp_path: Path
+) -> None:
+    from app.domains.capture.assistant import Assistant
+    from app.domains.capture.assistant_types import Extraction, ProposedIntent, TurnInput
+
+    session = await enrolled_device(env, "Reminder owner")
+    owner = bearer(session["access_token"])
+
+    class Provider:
+        async def transcribe(self, file: Path) -> str:
+            raise AssertionError("unexpected audio")
+
+        async def extract(self, turn: TurnInput) -> Extraction:
+            return Extraction(
+                mode="propose",
+                reply="I can remind you.",
+                options=[],
+                intents=[
+                    ProposedIntent(
+                        intent="reminder.create",
+                        subject="Take vitamins",
+                        source_phrase=turn.text,
+                        detail=None,
+                        confidence=0.99,
+                        referenced_seq=None,
+                        temporal_phrase="tomorrow at 9:00",
+                    )
+                ],
+                target_seq=None,
+            )
+
+    capture = await env.member.post(
+        f"{API}/captures",
+        json={**PAYLOAD, "text": "Remind me tomorrow at 9:00 to take vitamins"},
+        headers={**owner, "Idempotency-Key": str(uuid4())},
+    )
+    assert capture.status_code == 202
+    worker = Assistant(Provider(), tmp_path, extraction_model="test", transcription_model="test")
+    assert await process_once(env.app.state.db, worker)
+    assert (await env.member.get(f"{API}/reminders", headers=owner)).json()["items"] == []
+
+    actions_response = await env.member.get(f"{API}/actions", headers=owner)
+    action = actions_response.json()["items"][0]
+    assert action["status"] == "awaiting_confirmation"
+    interaction_path = f"{API}/interactions/{action['interaction_id']}"
+    interaction = (await env.member.get(interaction_path, headers=owner)).json()
+    proposal = interaction["proposed_action"]
+    assert proposal["intent"] == "reminder.create"
+    assert any(detail["value"] == "Family" for detail in proposal["details"])
+
+    confirmed = await env.member.post(
+        f"{interaction_path}/resolve",
+        json={"type": "confirm", "action_digest": proposal["action_digest"]},
+        headers={**owner, "Idempotency-Key": str(uuid4())},
+    )
+    assert confirmed.status_code == 200
+    reminders = (await env.member.get(f"{API}/reminders", headers=owner)).json()["items"]
+    assert len(reminders) == 1
+    assert reminders[0]["title"] == "Take vitamins"
+    assert reminders[0]["recipient_type"] == "family"
+
+
+async def test_reminder_just_me_confirmation_keeps_weekly_reminder_private(
+    env: Env, tmp_path: Path
+) -> None:
+    from app.domains.capture.assistant import Assistant
+    from app.domains.capture.assistant_types import Extraction, ProposedIntent, TurnInput
+
+    session = await enrolled_device(env, "Private reminder owner")
+    owner = bearer(session["access_token"])
+    peer_session = await enrolled_device(env, "Private reminder peer")
+    peer = bearer(peer_session["access_token"])
+
+    class Provider:
+        async def transcribe(self, file: Path) -> str:
+            raise AssertionError("unexpected audio")
+
+        async def extract(self, turn: TurnInput) -> Extraction:
+            return Extraction(
+                mode="propose",
+                reply="I can remind you.",
+                options=[],
+                intents=[
+                    ProposedIntent(
+                        intent="reminder.create",
+                        subject="Take vitamins",
+                        source_phrase=turn.text,
+                        detail=None,
+                        confidence=0.99,
+                        referenced_seq=None,
+                        temporal_phrase="tomorrow at 9:00",
+                        recipient_type="member",
+                        recurrence_frequency="weekly",
+                        recurrence_weekdays=[1, 3],
+                    )
+                ],
+                target_seq=None,
+            )
+
+    capture = await env.member.post(
+        f"{API}/captures",
+        json={
+            **PAYLOAD,
+            "text": (
+                "Remind me just me every Monday and Wednesday starting tomorrow at 9:00 "
+                "to take vitamins"
+            ),
+        },
+        headers={**owner, "Idempotency-Key": str(uuid4())},
+    )
+    assert capture.status_code == 202
+    worker = Assistant(Provider(), tmp_path, extraction_model="test", transcription_model="test")
+    assert await process_once(env.app.state.db, worker)
+
+    action = (await env.member.get(f"{API}/actions", headers=owner)).json()["items"][0]
+    interaction_path = f"{API}/interactions/{action['interaction_id']}"
+    interaction = (await env.member.get(interaction_path, headers=owner)).json()
+    proposal = interaction["proposed_action"]
+    assert any(detail["value"] == "Just me" for detail in proposal["details"])
+    assert any(detail["value"] == "weekly on ISO weekdays 1, 3" for detail in proposal["details"])
+
+    confirmed = await env.member.post(
+        f"{interaction_path}/resolve",
+        json={"type": "confirm", "action_digest": proposal["action_digest"]},
+        headers={**owner, "Idempotency-Key": str(uuid4())},
+    )
+    assert confirmed.status_code == 200
+    owner_reminders = (await env.member.get(f"{API}/reminders", headers=owner)).json()["items"]
+    peer_reminders = (await env.member.get(f"{API}/reminders", headers=peer)).json()["items"]
+    assert len(owner_reminders) == 1
+    assert owner_reminders[0]["recipient_type"] == "member"
+    assert peer_reminders == []
 
 
 async def test_provider_rejects_intent_fields_that_do_not_match_the_action() -> None:

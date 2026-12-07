@@ -143,6 +143,7 @@ async def test_invalid_fcm_token_is_disabled_without_retry(env: Env) -> None:
         assert delivery is not None and delivery.status == "failed"
         assert delivery.failure_code == "invalid_token"
         assert registration is not None and registration.status == "disabled"
+        assert registration.token is None
         assert job is not None and job.status == "failed"
 
 

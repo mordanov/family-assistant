@@ -233,13 +233,18 @@ async def schedule_due_reminders(db: AsyncSession, *, now: datetime | None = Non
                 delivery_status, failure_code = "suppressed", "push_disabled"
             elif not registrations:
                 delivery_status, failure_code = "failed", "no_eligible_device"
-            elif not any(reg.permission == "granted" for reg in registrations):
+            elif not any(
+                reg.permission == "granted" and reg.token is not None for reg in registrations
+            ):
                 delivery_status = "suppressed"
-                failure_code = (
-                    "permission_denied"
-                    if any(reg.permission == "denied" for reg in registrations)
-                    else "permission_unknown"
-                )
+                if any(reg.permission == "granted" for reg in registrations):
+                    delivery_status, failure_code = "failed", "no_eligible_device"
+                else:
+                    failure_code = (
+                        "permission_denied"
+                        if any(reg.permission == "denied" for reg in registrations)
+                        else "permission_unknown"
+                    )
             else:
                 available_at = defer_for_quiet_hours(
                     occurrence_at,
@@ -368,6 +373,7 @@ async def process_delivery_once(
                     PushRegistrationRow.member_id == delivery.recipient_member_id,
                     PushRegistrationRow.status == "enabled",
                     PushRegistrationRow.permission == "granted",
+                    PushRegistrationRow.token.is_not(None),
                     Device.status == "active",
                     User.status == "active",
                 )
@@ -408,7 +414,7 @@ async def process_delivery_once(
             )
             await db.commit()
             return True
-        tokens = [(reg.id, reg.token) for reg in registrations]
+        tokens = [(reg.id, reg.token) for reg in registrations if reg.token is not None]
         await db.commit()
 
     if sender is None:
@@ -449,7 +455,7 @@ async def process_delivery_once(
                 await db.execute(
                     update(PushRegistrationRow)
                     .where(PushRegistrationRow.id.in_(invalid_ids))
-                    .values(status="disabled")
+                    .values(status="disabled", token=None)
                 )
             if accepted:
                 delivery.status = "sent"

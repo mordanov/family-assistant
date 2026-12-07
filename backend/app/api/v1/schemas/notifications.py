@@ -109,3 +109,35 @@ class NotificationPreferencePatch(ApiModel):
         if self.quiet_start == self.quiet_end and self.quiet_start is not None:
             raise ValueError("quiet_start and quiet_end must differ")
         return self
+
+
+class NotificationPreferenceView(NotificationPreferencePatch):
+    quiet_start: time | None
+    quiet_end: time | None
+
+
+class PushDeviceRegistration(ApiModel):
+    token: str | None = Field(default=None, min_length=1, max_length=4096)
+    permission: Literal["granted", "denied", "unknown"]
+
+    @model_validator(mode="after")
+    def _granted_permission_requires_token(self) -> "PushDeviceRegistration":
+        if self.permission == "granted" and self.token is None:
+            raise ValueError("a granted permission requires an FCM token")
+        return self
+
+
+class PushDeviceRegistrationView(ApiModel):
+    permission: Literal["granted", "denied", "unknown"]
+    status: Literal["enabled", "disabled"]
+
+
+class NotificationHistoryItem(ApiModel):
+    id: UUID
+    notification_id: UUID
+    reminder_id: UUID
+    title: str
+    occurrence_at: datetime
+    status: Literal["pending", "sent", "suppressed", "retrying", "failed"]
+    failure_code: str | None
+    sent_at: datetime | None

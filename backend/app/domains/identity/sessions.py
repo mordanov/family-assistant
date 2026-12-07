@@ -16,6 +16,7 @@ from app.core.crypto import keyed_hash, new_token
 from app.core.errors import ApiError, ErrorCode
 from app.domains.identity import audit
 from app.domains.identity.models import ROLE_MEMBER, Device, Family, RefreshToken, User
+from app.domains.notifications.models import PushRegistrationRow
 
 ACCESS_PURPOSE = "device-access"
 REFRESH_PURPOSE = "device-refresh"
@@ -92,6 +93,11 @@ async def revoke_device(session: AsyncSession, device: Device, reason: str) -> N
         update(RefreshToken)
         .where(RefreshToken.device_id == device.id, RefreshToken.status == "active")
         .values(status="revoked")
+    )
+    await session.execute(
+        update(PushRegistrationRow)
+        .where(PushRegistrationRow.device_id == device.id)
+        .values(status="disabled", token=None)
     )
 
 

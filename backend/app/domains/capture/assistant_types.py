@@ -6,8 +6,8 @@ from typing import Annotated, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-PROMPT_VERSION = "assistant-extraction-v6"
-REGISTRY_VERSION = "family-intents-v4"
+PROMPT_VERSION = "assistant-extraction-v7"
+REGISTRY_VERSION = "family-intents-v5"
 IntentName = Literal[
     "idea.create",
     "task.create",
@@ -37,6 +37,10 @@ class ProposedIntent(BaseModel):
     model_config = ConfigDict(
         extra="forbid", hide_input_in_errors=True, json_schema_serialization_defaults_required=True
     )
+
+    model_config = ConfigDict(
+        extra="forbid", hide_input_in_errors=True, json_schema_serialization_defaults_required=True
+    )
     intent: IntentName
     subject: str = Field(min_length=1, max_length=400)
     source_phrase: str = Field(min_length=1, max_length=500)
@@ -50,6 +54,9 @@ class ProposedIntent(BaseModel):
     participant_names: list[IntentText] | None = Field(default=None, max_length=20)
     priority: Literal["low", "normal", "high"] | None = None
     assignee_name: IntentText | None = None
+    recipient_type: Literal["family", "member"] | None = None
+    recurrence_frequency: Literal["daily", "weekly"] | None = None
+    recurrence_weekdays: list[int] | None = Field(default=None, max_length=7)
     target: IntentText | None = None
     quantity: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=3)
     unit: IntentUnit | None = None
@@ -63,6 +70,11 @@ class ProposedIntent(BaseModel):
             "idea.create": {"visibility", "trip_reference"},
             "trip.create": {"visibility", "destination", "participant_names"},
             "task.create": {"visibility", "priority", "assignee_name"},
+            "reminder.create": {
+                "recipient_type",
+                "recurrence_frequency",
+                "recurrence_weekdays",
+            },
             "task.complete": {"target"},
             "shopping.add": {"quantity", "unit", "category"},
             "shopping.complete": {"target"},
@@ -74,6 +86,9 @@ class ProposedIntent(BaseModel):
             "participant_names",
             "priority",
             "assignee_name",
+            "recipient_type",
+            "recurrence_frequency",
+            "recurrence_weekdays",
             "target",
             "quantity",
             "unit",
@@ -84,6 +99,17 @@ class ProposedIntent(BaseModel):
         ]
         if irrelevant:
             raise ValueError(f"fields are not valid for {self.intent}: {', '.join(irrelevant)}")
+        if self.intent == "reminder.create":
+            if self.recurrence_frequency == "daily" and self.recurrence_weekdays:
+                raise ValueError("daily recurrence does not accept weekdays")
+            if self.recurrence_frequency == "weekly" and (
+                not self.recurrence_weekdays
+                or len(set(self.recurrence_weekdays)) != len(self.recurrence_weekdays)
+                or any(day not in range(1, 8) for day in self.recurrence_weekdays)
+            ):
+                raise ValueError("weekly recurrence requires unique weekdays from 1 to 7")
+            if self.recurrence_frequency is None and self.recurrence_weekdays:
+                raise ValueError("recurrence weekdays require a recurrence frequency")
         return self
 
 
