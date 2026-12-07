@@ -135,8 +135,9 @@ class ConversationMessage(Base):
 class PendingInteraction(Base):
     __tablename__ = "pending_interactions"
     __table_args__ = (
-        CheckConstraint("type IN ('clarification', 'choice')", name="type"),
+        CheckConstraint("type IN ('clarification', 'choice', 'confirmation')", name="type"),
         CheckConstraint("status IN ('pending', 'resolved', 'cancelled')", name="status"),
+        CheckConstraint("(type = 'confirmation') = (action_snapshot IS NOT NULL)", name="action"),
         Index("ix_pending_interactions_conversation_id_id", "conversation_id", "id"),
     )
 
@@ -157,5 +158,7 @@ class PendingInteraction(Base):
     resolution: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     resolution_key: Mapped[UUID | None]
     resolution_hash: Mapped[str | None] = mapped_column(String(64))
+    action_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

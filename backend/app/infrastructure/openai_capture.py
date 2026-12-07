@@ -29,6 +29,8 @@ reply_to responds to that exact pending question. Use the supplied date and time
 For any stated timing, quote the original temporal_phrase verbatim from the current message.
 Do not convert it into a date or use an example from context. Return null if no timing was stated.
 A date or vague future period alone is discussion or needs clarification, not an action request.
+Use capture.share only to suggest sharing an explicitly identified earlier text note with the
+family. Set referenced_seq to the exact earlier user turn. Never treat chat text as confirmation.
 """
 
 

@@ -77,6 +77,14 @@ output) in the shared stack's secret configuration. Local Compose uses the
 same names with the `MIVERALTA_` prefix instead of `ASSISTANT_`. Inject the
 OpenAI key only into the worker, never into the API, Android, or admin Web UI.
 
+MIV-10 also requires migration `0007` before switching to the new image.
+Older API images cannot display confirmation rows. For this upgrade, keep
+the worker stopped until the new API has replaced all old instances and
+passed readiness; only then start the new worker and scheduler.
+Before a downgrade, stop
+Assistant services and back up the database: reverting `0007` removes
+confirmation history and does not undo completed shares.
+
 Enabling the adapter allows private text, audio, and bounded earlier turns to
 be sent to OpenAI. Enable only after reviewing provider privacy requirements
 and obtaining authorization for the data being processed. Do not enable it on

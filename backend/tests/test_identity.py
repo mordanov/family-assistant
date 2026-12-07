@@ -132,7 +132,7 @@ async def enrolled_device(
         ("/conversations/{id}/messages", 404),
         ("/interactions", 200),
         ("/interactions/{id}", 404),
-        ("/actions", 501),
+        ("/actions", 200),
         ("/integrations", 501),
     ],
 )

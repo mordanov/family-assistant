@@ -5,8 +5,8 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-PROMPT_VERSION = "assistant-extraction-v2"
-REGISTRY_VERSION = "family-intents-v1"
+PROMPT_VERSION = "assistant-extraction-v3"
+REGISTRY_VERSION = "family-intents-v2"
 IntentName = Literal[
     "idea.create",
     "task.create",
@@ -22,6 +22,7 @@ IntentName = Literal[
     "shopping.complete",
     "trip.create",
     "reminder.create",
+    "capture.share",
 ]
 
 

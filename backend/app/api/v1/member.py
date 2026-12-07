@@ -58,7 +58,7 @@ from app.api.v1.security import (
 )
 from app.core.clock import utcnow
 from app.core.errors import ApiError, ErrorCode
-from app.domains.capture import attachments, conversation
+from app.domains.capture import actions, attachments, conversation
 from app.domains.capture import service as captures
 from app.domains.identity import enrollment, models, sessions
 
@@ -400,7 +400,13 @@ async def resolve_interaction(
         )
         return capture.id
 
-    result = await conversation.resolve(db, access, interaction_id, idempotency_key, body, submit)
+    try:
+        result = await conversation.resolve(
+            db, access, interaction_id, idempotency_key, body, submit
+        )
+    except actions.StaleAction:
+        await db.commit()
+        raise
     await db.commit()
     return result
 
@@ -408,11 +414,18 @@ async def resolve_interaction(
 @router.get("/actions", tags=["actions"], response_model=Page[ActionRecord])
 async def list_actions(
     access: MemberContent,
+    db: DbSession,
     action_status: Annotated[ActionStatus | None, Query(alias="status")] = None,
     cursor: Cursor = None,
     limit: Limit = 50,
 ) -> Page[ActionRecord]:
-    not_implemented()
+    items = await actions.list_actions(
+        db, access, action_status, decode_cursor(cursor), limit, utcnow()
+    )
+    return Page(
+        items=items[:limit],
+        next_cursor=encode_cursor(items[limit - 1].id) if len(items) > limit else None,
+    )
 
 
 @router.get("/integrations", tags=["integrations"], response_model=list[IntegrationStatus])
