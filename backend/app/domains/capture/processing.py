@@ -12,7 +12,7 @@ from sqlalchemy.orm import load_only
 
 from app.api.v1.schemas.assistant import CaptureOriginal
 from app.core.clock import utcnow
-from app.domains.capture import conversation, service
+from app.domains.capture import actions, conversation, service
 from app.domains.capture.assistant_types import AssistantReply, ProviderFailure, RecentMessage
 from app.domains.capture.models import (
     CaptureRow,
@@ -46,6 +46,7 @@ class ProcessingResult:
     interpretation: dict[str, Any]
     transcript: str | None = None
     reply: AssistantReply | None = None
+    share_request: actions.ShareRequest | None = None
 
 
 Processor = Callable[[CaptureWork], Awaitable[ProcessingResult]]
@@ -192,6 +193,15 @@ async def _project(
             )
             if reply.asks:
                 await conversation.add_prompt(db, message, reply.text, list(reply.options))
+            elif result.share_request is not None:
+                await actions.stage(
+                    db,
+                    access,
+                    message,
+                    result.share_request,
+                    now,
+                    now + conversation.INTERACTION_TTL,
+                )
     else:
         return
     capture.updated_at = now

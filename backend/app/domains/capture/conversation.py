@@ -3,23 +3,26 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, func, literal, or_, select, update
+from sqlalchemy import ColumnElement, String, cast, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.api.v1.schemas.assistant import (
     AnswerResolve,
     ChooseResolve,
+    ConfirmResolve,
     Conversation,
     Interaction,
     InteractionOption,
     InteractionStatus,
     Message,
+    RejectResolve,
     Resolution,
     ResolveRequest,
 )
 from app.core.clock import utcnow
 from app.core.errors import ApiError, ErrorCode
+from app.domains.capture import actions
 from app.domains.capture.assistant_types import RecentMessage
 from app.domains.capture.models import (
     CaptureRow,
@@ -147,6 +150,7 @@ async def cancel_superseded_prompts(
         ConversationMessage.conversation_id == capture.conversation_id,
         ConversationMessage.capture_id == capture.id,
     )
+    affected: ColumnElement[bool] = PendingInteraction.message_id.in_(message_ids)
     if supersedes_seq is not None:
         target_capture = (
             select(ConversationMessage.capture_id)
@@ -157,22 +161,31 @@ async def cancel_superseded_prompts(
             )
             .scalar_subquery()
         )
-        message_ids = select(ConversationMessage.id).where(
+        target_messages = select(ConversationMessage.id).where(
             ConversationMessage.conversation_id == capture.conversation_id,
-            or_(
-                ConversationMessage.capture_id == capture.id,
-                ConversationMessage.capture_id == target_capture,
-            ),
+            ConversationMessage.capture_id == target_capture,
         )
-    await db.execute(
+        affected = or_(
+            affected,
+            PendingInteraction.message_id.in_(target_messages),
+            PendingInteraction.action_snapshot["target"].astext == cast(target_capture, String),
+        )
+    now = utcnow()
+    cancelled = await db.execute(
         update(PendingInteraction)
         .where(
-            PendingInteraction.message_id.in_(message_ids),
+            PendingInteraction.conversation_id == capture.conversation_id,
+            affected,
             PendingInteraction.status == "pending",
-            PendingInteraction.expires_at > utcnow(),
+            PendingInteraction.expires_at > now,
         )
-        .values(status="cancelled")
+        .values(status="cancelled", cancelled_at=now)
+        .returning(PendingInteraction.id, PendingInteraction.type)
     )
+    access = ContentAccess(capture.family_id, capture.owner_id)
+    for action_id, kind in cancelled:
+        if kind == "confirmation":
+            actions.audit_cancellation(db, access, action_id)
 
 
 async def context(
@@ -232,6 +245,7 @@ def interaction_view(row: PendingInteraction, now: datetime) -> Interaction:
             "status": status,
             "prompt": row.prompt,
             "options": row.options,
+            "proposed_action": actions.preview(row) if row.type == "confirmation" else None,
             "resolution": row.resolution,
             "created_at": row.created_at,
             "expires_at": row.expires_at,
@@ -343,7 +357,8 @@ async def resolve(
     body: ResolveRequest,
     submit: Callable[[UUID, str, datetime], Awaitable[UUID]],
 ) -> Interaction:
-    thread = (await get_interaction(db, access, interaction_id)).conversation_id
+    interaction = await get_interaction(db, access, interaction_id)
+    thread = interaction.conversation_id
     record_or_404(
         await db.scalar(
             select(User.id)
@@ -355,6 +370,12 @@ async def resolve(
             )
             .with_for_update(key_share=True)
         )
+    )
+    # The worker locks the capture before its thread; confirmation uses the same order.
+    note = (
+        await actions.lock_target(db, access, interaction)
+        if interaction.type == "confirmation" and isinstance(body, ConfirmResolve)
+        else None
     )
     await lock_thread(db, thread)
     row = await get_interaction(db, access, interaction_id, lock=True)
@@ -370,7 +391,19 @@ async def resolve(
         raise ApiError(409, ErrorCode.INTERACTION_ALREADY_RESOLVED, "Interaction already resolved")
     if row.expires_at <= now:
         raise ApiError(409, ErrorCode.INTERACTION_EXPIRED, "Interaction expired")
-    if isinstance(body, AnswerResolve) and row.type == "clarification":
+    if isinstance(body, (ConfirmResolve, RejectResolve)) and row.type == "confirmation":
+        resolution = actions.decide(
+            db,
+            access,
+            row,
+            note,
+            body,
+            key,
+            now,
+            superseded=note is not None and await is_superseded(db, note),
+        )
+        answer = None
+    elif isinstance(body, AnswerResolve) and row.type == "clarification":
         resolution = Resolution(type="answered", resolved_at=now)
         answer = body.text
     elif isinstance(body, ChooseResolve) and row.type == "choice":
@@ -381,7 +414,8 @@ async def resolve(
         answer = str(option["label"])
     else:
         raise ApiError(409, ErrorCode.INTERACTION_STALE, "Resolution does not match interaction")
-    row.response_capture_id = await submit(row.conversation_id, answer, now)
+    if answer is not None:
+        row.response_capture_id = await submit(row.conversation_id, answer, now)
     row.status = "resolved"
     row.resolution_key = key
     row.resolution_hash = fingerprint

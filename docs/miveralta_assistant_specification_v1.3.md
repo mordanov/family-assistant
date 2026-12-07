@@ -1255,6 +1255,21 @@ confirmation invalidate the confirmation. Support cancellation and
 undo where feasible. Record policy decision, confirmation, execution
 result, and idempotency key in the audit trail.
 
+**MIV-10 initial action.** The only model-suggested action connected to an
+executor is sharing an earlier, private, text-only note with the family.
+Other suggestions remain review-only. The backend resolves the reference
+inside the member's conversation and shows the exact note and audience.
+Confirmation binds the action, member, target version, and expiry; an
+answer typed into conversation cannot confirm it. The visibility write,
+confirmation, and audit entries commit together. A retry with the same
+idempotency key and payload returns the original resolution. A changed or
+superseded target requires a fresh request.
+
+No external action adapter is enabled by this change. An adapter must
+support reconciliation by a stable operation identifier before it can
+join the allowlist: a timeout after sending is not proof of failure, and
+an unknown outcome must not trigger another write or be reported as success.
+
 ## 8.9. Tool execution boundary
 
 The LLM must not directly access the database, secrets, or arbitrary

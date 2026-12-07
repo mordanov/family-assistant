@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfoNotFoundError
 from pydantic_core import to_jsonable_python
 
 from app.core.clock import utcnow
+from app.domains.capture.actions import ShareRequest
 from app.domains.capture.assistant_types import (
     PROMPT_VERSION,
     REGISTRY_VERSION,
@@ -115,7 +116,7 @@ class Assistant:
         if error is None and extracted.mode == "propose":
             temporal, error = _time_proposals(turn, extracted)
             if error:
-                russian = search(r"[А-Яа-яЁё]", turn.text)
+                russian = bool(search(r"[А-Яа-яЁё]", turn.text))
                 if error == "date_without_action":
                     question = (
                         "Что вы хотите сделать в это время?"
@@ -146,8 +147,22 @@ class Assistant:
             "temporal": [to_jsonable_python(asdict(item)) if item else None for item in temporal],
         }
         needs_review = result.asks or extracted.mode == "propose"
+        share_request = None
+        if not error and len(extracted.intents) == 1:
+            intent = extracted.intents[0]
+            if intent.intent == "capture.share":
+                russian = bool(search(r"[А-Яа-яЁё]", turn.text))
+                if intent.referenced_seq is not None:
+                    share_request = ShareRequest(intent.referenced_seq, "ru" if russian else "en")
+                result = AssistantReply(
+                    "Заметка не опубликована." if russian else "The note has not been shared."
+                )
         return ProcessingResult(
-            "needs_review" if needs_review else "processed", record, transcript, result
+            "needs_review" if needs_review else "processed",
+            record,
+            transcript,
+            result,
+            share_request,
         )
 
 

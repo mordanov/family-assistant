@@ -13,6 +13,132 @@ from tests.test_identity import API, Env, bearer, enrolled_device
 from tests.test_identity import env as env  # noqa: F401
 
 
+@pytest.mark.parametrize("scenario", ["confirmed", "rejected", "expired", "changed", "retracted"])
+async def test_sharing_action_requires_exact_single_use_owner_confirmation(
+    env: Env,
+    tmp_path: Path,
+    scenario: str,
+) -> None:
+    from app.domains.capture.assistant import Assistant
+    from app.domains.capture.assistant_types import Extraction, ProposedIntent, TurnInput
+
+    owner = bearer((await enrolled_device(env, "Sharing owner"))["access_token"])
+    peer = bearer((await enrolled_device(env, "Sharing peer"))["access_token"])
+
+    async def capture(text: str) -> str:
+        response = await env.member.post(
+            f"{API}/captures",
+            json={**PAYLOAD, "text": text},
+            headers={**owner, "Idempotency-Key": str(uuid4())},
+        )
+        assert response.status_code == 202
+        return str(response.json()["id"])
+
+    class Provider:
+        async def transcribe(self, file: Path) -> str:
+            raise AssertionError("unexpected audio")
+
+        async def extract(self, turn: TurnInput) -> Extraction:
+            if turn.text == "Retract the first note":
+                return Extraction(
+                    mode="retract", reply="Noted.", options=[], intents=[], target_seq=1
+                )
+            return Extraction(
+                mode="propose",
+                reply="Suggestion only",
+                options=[],
+                target_seq=None,
+                intents=[
+                    ProposedIntent.model_validate(
+                        {
+                            "intent": "capture.share",
+                            "subject": "Share note",
+                            "detail": None,
+                            "confidence": 1,
+                            "referenced_seq": 1,
+                        }
+                    )
+                ],
+            )
+
+    note = await capture("Bring fennel seeds")
+    assert await process_once(env.app.state.db)
+    await capture(
+        "Поделись предыдущей заметкой с семьёй"
+        if scenario == "rejected"
+        else "Share the previous note with my family"
+    )
+    worker = Assistant(Provider(), tmp_path, extraction_model="test", transcription_model="test")
+    assert await process_once(env.app.state.db, worker)
+    target = f"{API}/captures/{note}"
+    assert (await env.member.get(target, headers=peer)).status_code == 404
+    actions = (await env.member.get(f"{API}/actions", headers=owner)).json()["items"]
+    assert len(actions) == 1 and actions[0]["status"] == "awaiting_confirmation"
+    interaction = f"{API}/interactions/{actions[0]['interaction_id']}"
+    proposed = (await env.member.get(interaction, headers=owner)).json()["proposed_action"]
+    assert any(detail["value"] == "Bring fennel seeds" for detail in proposed["details"])
+    assert proposed["details"][0]["label"] == ("Заметка" if scenario == "rejected" else "Note")
+    confirm = {"type": "confirm", "action_digest": proposed["action_digest"]}
+
+    async def resolve(actor: dict[str, str], body: dict[str, str], key: str) -> int:
+        response = await env.member.post(
+            f"{interaction}/resolve", json=body, headers={**actor, "Idempotency-Key": key}
+        )
+        return response.status_code
+
+    assert await resolve(peer, confirm, str(uuid4())) == 404
+    assert await resolve(owner, {**confirm, "action_digest": "0" * 64}, str(uuid4())) == 409
+    assert await resolve(owner, {"type": "answer", "text": "yes"}, str(uuid4())) == 409
+    assert (await env.member.get(target, headers=peer)).status_code == 404
+    key = str(uuid4())
+    if scenario == "rejected":
+        assert await resolve(owner, {"type": "reject"}, key) == 200
+    elif scenario == "expired":
+        await env.sql("UPDATE pending_interactions SET expires_at = now() - interval '1 minute'")
+        assert await resolve(owner, confirm, key) == 409
+    elif scenario == "changed":
+        for visibility in ("family", "private"):
+            updated = await env.member.patch(target, json={"visibility": visibility}, headers=owner)
+            assert updated.status_code == 200
+        assert await resolve(owner, confirm, key) == 409
+    elif scenario == "retracted":
+        await capture("Retract the first note")
+        assert await process_once(env.app.state.db, worker)
+        assert (await env.member.get(interaction, headers=owner)).json()["status"] == "cancelled"
+        assert await resolve(owner, confirm, key) == 409
+    if scenario != "confirmed":
+        assert (await env.member.get(target, headers=peer)).status_code == 404
+        outcome = (await env.member.get(f"{API}/actions", headers=owner)).json()["items"][0]
+        assert (
+            outcome["status"]
+            == {
+                "rejected": "rejected",
+                "expired": "cancelled",
+                "changed": "cancelled",
+                "retracted": "cancelled",
+            }[scenario]
+        )
+        assert outcome["result"] is None
+        return
+    assert await asyncio.gather(*(resolve(owner, confirm, key) for _ in range(2))) == [200, 200]
+    assert await resolve(owner, confirm, str(uuid4())) == 409
+    assert (await env.member.get(target, headers=peer)).json()["visibility"] == "family"
+    assert (await env.member.get(f"{API}/actions", headers=peer)).json()["items"] == []
+    outcome = (await env.member.get(f"{API}/actions", headers=owner)).json()["items"][0]
+    assert outcome["status"] == "succeeded"
+    assert outcome["result"]["record"]["id"] == note
+    events = await env.sql(
+        "SELECT action, metadata FROM audit_events WHERE target_type = 'assistant_action'"
+        " ORDER BY action"
+    )
+    assert [event[0] for event in events] == [
+        "assistant_action.confirmation_required",
+        "assistant_action.confirmed",
+        "assistant_action.succeeded",
+    ]
+    assert events[-1][1]["idempotency_key"] == key
+
+
 @pytest.fixture(autouse=True)
 async def clean_queue(env: Env) -> None:
     await env.sql("TRUNCATE jobs, outbox_events")
@@ -148,7 +274,7 @@ async def test_newer_job_waits_for_earlier_turn_without_spending_an_attempt(env:
     assert completed == []
     assert (await env.sql("SELECT attempts FROM jobs WHERE priority=1"))[0][0] == 0
     assert await process_once(env.app.state.db, process)
-    await env.sql("UPDATE jobs SET available_at=now() WHERE priority=1")
+    await env.sql("UPDATE jobs SET available_at=:ready_at WHERE priority=1", ready_at=utcnow())
     assert await process_once(env.app.state.db, process)
     assert completed == ["First note", "Second note"]
 
