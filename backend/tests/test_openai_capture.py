@@ -32,18 +32,40 @@ async def test_openai_transcription_and_structured_outputs_use_separate_contract
             {
                 "intent": "idea.create",
                 "subject": "Lunch",
+                "source_phrase": "Lunch",
                 "confidence": 0.8,
                 "detail": None,
                 "referenced_seq": None,
                 "temporal_phrase": None,
+                "visibility": None,
+                "trip_reference": None,
+                "destination": None,
+                "participant_names": None,
+                "priority": None,
+                "assignee_name": None,
+                "target": None,
+                "quantity": None,
+                "unit": None,
+                "category": None,
             },
             {
                 "intent": "shopping.add",
                 "subject": "Bread",
+                "source_phrase": "buy bread",
                 "confidence": 0.9,
                 "detail": None,
                 "referenced_seq": None,
                 "temporal_phrase": None,
+                "visibility": None,
+                "trip_reference": None,
+                "destination": None,
+                "participant_names": None,
+                "priority": None,
+                "assignee_name": None,
+                "target": None,
+                "quantity": None,
+                "unit": None,
+                "category": None,
             },
         ],
     }
@@ -59,7 +81,7 @@ async def test_openai_transcription_and_structured_outputs_use_separate_contract
         body = json.loads(request.content)
         assert body["store"] is False
         assert body["model"] == "synthetic-extraction"
-        assert body["instructions"].startswith("assistant-extraction-v4\n")
+        assert body["instructions"].startswith("assistant-extraction-v6\n")
         assert "tools" not in body
         schema = body["text"]["format"]
         assert schema["strict"] is True
@@ -216,6 +238,7 @@ async def test_temporal_proposals_use_backend_anchor_and_keep_clarification_priv
                         {
                             "intent": intent_name,
                             "subject": "Example",
+                            "source_phrase": text,
                             "detail": None,
                             "confidence": 1,
                             "referenced_seq": None,

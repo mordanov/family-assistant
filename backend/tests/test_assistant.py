@@ -60,6 +60,7 @@ async def test_assistant_discards_unknown_relationship_without_losing_valid_inte
                         {
                             "intent": "task.create",
                             "subject": "Buy milk",
+                            "source_phrase": "This mentions an earlier item.",
                             "detail": None,
                             "confidence": 0.9,
                             "referenced_seq": None,
@@ -137,6 +138,7 @@ async def test_sharing_action_requires_exact_single_use_owner_confirmation(
                         {
                             "intent": "capture.share",
                             "subject": "Share note",
+                            "source_phrase": turn.text,
                             "detail": None,
                             "confidence": 1,
                             "referenced_seq": 1,
@@ -433,6 +435,7 @@ async def test_retracted_turn_is_still_visible_but_not_sent_in_later_context(
                         ProposedIntent(
                             intent="trip.create",
                             subject="Madrid",
+                            source_phrase="Add two nights to that trip",
                             detail="Two additional nights",
                             confidence=0.9,
                             referenced_seq=prior(),
@@ -440,6 +443,7 @@ async def test_retracted_turn_is_still_visible_but_not_sent_in_later_context(
                         ProposedIntent(
                             intent="shopping.add",
                             subject="Bread",
+                            source_phrase="get bread",
                             detail=None,
                             confidence=0.9,
                             referenced_seq=None,

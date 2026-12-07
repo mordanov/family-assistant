@@ -409,7 +409,7 @@ async def test_topics_and_relationship_suggestions_are_reviewable_and_undoable(
             0.8,
             "Both messages discuss the same trip.",
             "test-model",
-            "assistant-extraction-v4",
+            "assistant-extraction-v6",
         )
     ]
     target_search = await env.member.get(

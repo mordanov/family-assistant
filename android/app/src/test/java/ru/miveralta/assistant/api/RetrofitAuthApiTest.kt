@@ -15,8 +15,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import ru.miveralta.assistant.api.model.DeviceInfo
 import ru.miveralta.assistant.api.model.EnrollmentCreateRequest
+import ru.miveralta.assistant.api.model.IdeaCreate
+import ru.miveralta.assistant.api.model.PreparationItemPatch
+import ru.miveralta.assistant.api.model.PreparationStatus
 import ru.miveralta.assistant.api.model.RelationshipDecision
 import ru.miveralta.assistant.api.model.ResolveRequest
+import ru.miveralta.assistant.api.model.ShoppingItemCreate
+import ru.miveralta.assistant.api.model.UnitConflictChoice
 
 class RetrofitAuthApiTest {
     private val server = MockWebServer().apply { start() }
@@ -267,5 +272,141 @@ class RetrofitAuthApiTest {
         val request = server.takeRequest()
         assertEquals("/api/v1/captures/$captureId", request.path)
         assertEquals("Bearer access", request.getHeader("Authorization"))
+    }
+
+    @Test
+    fun ideaCreateUsesAuthenticatedMemberEndpointAndIdempotencyKey() = runBlocking {
+        val id = UUID.fromString("0193a1b2-0000-7000-8000-000000000050")
+        val key = UUID.fromString("0193a1b2-0000-7000-8000-000000000051")
+        server.enqueue(
+            MockResponse().setResponseCode(201).setBody(
+                """{"id":"$id","title":"Weekend trip","description":null,"visibility":"family",
+                   "tags":[],"source_captures":[],"trips":[],"tasks":[],
+                   "created_at":"2026-12-07T10:00:00Z","updated_at":"2026-12-07T10:00:00Z"}"""
+                    .trimIndent(),
+            ),
+        )
+
+        val idea = api.createIdea("access", key, IdeaCreate(title = "Weekend trip"))
+
+        assertEquals(id, idea.id)
+        val request = server.takeRequest()
+        assertEquals("/api/v1/ideas", request.path)
+        assertEquals("Bearer access", request.getHeader("Authorization"))
+        assertEquals(key.toString(), request.getHeader("Idempotency-Key"))
+        assertTrue(request.body.readUtf8().contains("\"title\":\"Weekend trip\""))
+    }
+
+    @Test
+    fun domainListsUseAuthenticatedMemberEndpoints() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """[{"id":"0193a1b2-0000-7000-8000-000000000060","display_name":"Mia"}]""",
+            ),
+        )
+        repeat(3) { server.enqueue(MockResponse().setBody("""{"items":[],"next_cursor":null}""")) }
+        server.enqueue(
+            MockResponse().setBody(
+                """{"id":"0193a1b2-0000-7000-8000-000000000061","name":"Family shopping",
+                   "items":[],"next_cursor":null}""",
+            ),
+        )
+
+        assertEquals("Mia", api.familyMembers("access").single().displayName)
+        assertTrue(api.ideas("access", limit = 20, query = "fennel").items.isEmpty())
+        assertTrue(api.trips("access", limit = 20, query = "Russia").items.isEmpty())
+        assertTrue(api.tasks("access", limit = 20).items.isEmpty())
+        assertEquals("Family shopping", api.shoppingList("access", limit = 2).name)
+
+        val requests = List(5) { server.takeRequest() }
+        assertEquals("/api/v1/families/current/members", requests[0].path)
+        assertEquals("/api/v1/ideas?limit=20&q=fennel", requests[1].path)
+        assertEquals("/api/v1/trips?limit=20&q=Russia", requests[2].path)
+        assertEquals("/api/v1/tasks?limit=20", requests[3].path)
+        assertEquals("/api/v1/shopping?limit=2", requests[4].path)
+        assertTrue(requests.all { it.getHeader("Authorization") == "Bearer access" })
+    }
+
+    @Test
+    fun shoppingAddSendsExplicitUnitChoiceAndIdempotencyKey() = runBlocking {
+        val itemId = UUID.fromString("0193a1b2-0000-7000-8000-000000000062")
+        val key = UUID.fromString("0193a1b2-0000-7000-8000-000000000063")
+        server.enqueue(
+            MockResponse().setResponseCode(201).setBody(
+                """{"id":"$itemId","name":"milk","quantity":"2","unit":"bottle",
+                   "category":null,"status":"active","visibility":"family","source_capture":null,
+                   "added_by":"0193a1b2-0000-7000-8000-000000000060",
+                   "created_at":"2026-12-07T10:00:00Z","updated_at":"2026-12-07T10:00:00Z"}""",
+            ),
+        )
+
+        val item = api.addShoppingItem(
+            "access",
+            key,
+            ShoppingItemCreate(
+                name = "milk",
+                quantity = "2",
+                unit = "bottle",
+                unitConflictChoice = UnitConflictChoice.KEEP_SEPARATE,
+            ),
+        )
+
+        assertEquals(itemId, item.id)
+        val request = server.takeRequest()
+        assertEquals("/api/v1/shopping/items", request.path)
+        assertEquals("Bearer access", request.getHeader("Authorization"))
+        assertEquals(key.toString(), request.getHeader("Idempotency-Key"))
+        assertTrue(request.body.readUtf8().contains("\"unit_conflict_choice\":\"keep_separate\""))
+    }
+
+    @Test
+    fun domainDetailsAndPreparationStatusUseAuthenticatedMemberEndpoints() = runBlocking {
+        val ideaId = UUID.fromString("0193a1b2-0000-7000-8000-000000000070")
+        val tripId = UUID.fromString("0193a1b2-0000-7000-8000-000000000071")
+        val itemId = UUID.fromString("0193a1b2-0000-7000-8000-000000000072")
+        val taskId = UUID.fromString("0193a1b2-0000-7000-8000-000000000073")
+        server.enqueue(MockResponse().setBody(
+            """{"id":"$ideaId","title":"Weekend","description":null,"visibility":"family",
+               "tags":[],"source_captures":[],"trips":[],"tasks":[],
+               "created_at":"2026-12-07T10:00:00Z","updated_at":"2026-12-07T10:00:00Z"}""",
+        ))
+        server.enqueue(MockResponse().setBody(
+            """{"id":"$tripId","destination":"Madrid","start_date":null,"end_date":null,
+               "visibility":"family","participants":[],"preparation_items":[],"ideas":[],"tasks":[],
+               "source_captures":[],"created_at":"2026-12-07T10:00:00Z",
+               "updated_at":"2026-12-07T10:00:00Z"}""",
+        ))
+        server.enqueue(MockResponse().setBody(
+            """{"id":"$itemId","name":"Passport","status":"packed"}""",
+        ))
+        server.enqueue(MockResponse().setBody(
+            """{"id":"$taskId","can_edit":true,"can_update_status":true,"title":"Book hotel","description":null,"due_date":null,"due_at":null,
+               "due_timezone":null,"temporal_phrase":null,"temporal_resolution_version":null,
+               "priority":"normal","visibility":"private","assignee_id":null,"status":"open",
+               "source_captures":[],"topics":[],"ideas":[],"trips":[],
+               "created_at":"2026-12-07T10:00:00Z","updated_at":"2026-12-07T10:00:00Z"}""",
+        ))
+
+        assertEquals(ideaId, api.getIdea("access", ideaId).id)
+        assertEquals(tripId, api.getTrip("access", tripId).id)
+        assertEquals(
+            PreparationStatus.PACKED,
+            api.updateTripPreparationItem(
+                "access",
+                tripId,
+                itemId,
+                PreparationItemPatch(PreparationStatus.PACKED),
+            ).status,
+        )
+        assertEquals(taskId, api.getTask("access", taskId).id)
+
+        val requests = List(4) { server.takeRequest() }
+        assertEquals("/api/v1/ideas/$ideaId", requests[0].path)
+        assertEquals("/api/v1/trips/$tripId", requests[1].path)
+        assertEquals("/api/v1/trips/$tripId/preparation/$itemId", requests[2].path)
+        assertEquals("PATCH", requests[2].method)
+        assertEquals("""{"status":"packed"}""", requests[2].body.readUtf8())
+        assertEquals("/api/v1/tasks/$taskId", requests[3].path)
+        assertTrue(requests.all { it.getHeader("Authorization") == "Bearer access" })
     }
 }

@@ -22,6 +22,8 @@ class ErrorCode(StrEnum):
     INTERACTION_EXPIRED = "interaction_expired"
     INTERACTION_STALE = "interaction_stale"
     INTERACTION_ALREADY_RESOLVED = "interaction_already_resolved"
+    SHOPPING_UNIT_CONFLICT = "shopping_unit_conflict"
+    TASK_ASSIGNMENT_CONFIRMATION_REQUIRED = "task_assignment_confirmation_required"
     ENROLLMENT_UNAVAILABLE = "enrollment_unavailable"
     PAYLOAD_TOO_LARGE = "payload_too_large"
     UNSUPPORTED_MEDIA_TYPE = "unsupported_media_type"

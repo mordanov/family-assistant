@@ -30,9 +30,21 @@ a correction to propose other actions. Use nullable fields when not applicable. 
 reply_to responds to that exact pending question. Use the supplied date and timezone.
 For any stated timing, quote the original temporal_phrase verbatim from the current message.
 Do not convert it into a date or use an example from context. Return null if no timing was stated.
+A source_phrase is required for every intent: copy an exact, nonempty substring from the current
+member message that supports that intent. Do not paraphrase or combine separate clauses. If no
+supporting substring exists, use clarify instead of proposing the intent.
 A date or vague future period alone is discussion or needs clarification, not an action request.
 Use capture.share only to suggest sharing an explicitly identified earlier text note with the
 family. Set referenced_seq to the exact earlier user turn. Never treat chat text as confirmation.
+For idea.create, use visibility and trip_reference only when explicitly stated. For trip.create,
+use destination and participant_names; never provide member or record IDs. For task.create, use
+priority and assignee_name only when stated; assigning to another family member requires an exact
+confirmation later. For task.complete and shopping.complete, set target to the exact requested
+record name. For shopping.add, use quantity, unit, and category only when stated; do not infer
+units.
+Set every intent-specific field irrelevant to the chosen intent to null. Use clarify when a date,
+participant, quantity/unit, or record target is ambiguous. Do not claim that a record was saved or
+changed. Never make a private capture family-visible.
 Return up to eight concise topics and reference candidates only when the current message clearly
 relates to an earlier user message. References must use an exact earlier sequence from context;
 include relation_type, a short rationale and confidence. Do not invent references or topics.

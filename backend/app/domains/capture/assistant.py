@@ -28,7 +28,12 @@ MAX_TRANSCRIPT_CHARS = 50_000
 MAX_AUDIO_BYTES = 25 * 1024 * 1024
 HTTP_LINK = compile(r"https?://[^\s<>\"'`]+", IGNORECASE)
 NEEDS_EXACT_TIME = {"reminder.create", "calendar.create", "calendar.reschedule"}
-TIMED_INTENTS = NEEDS_EXACT_TIME | {"task.create", "calendar.cancel", "knowledge.search"}
+TIMED_INTENTS = NEEDS_EXACT_TIME | {
+    "task.create",
+    "trip.create",
+    "calendar.cancel",
+    "knowledge.search",
+}
 SERIES_WORDS = compile(
     r"\b(?:every|daily|weekly|monthly|yearly|recurring|кажд\w*|ежедневно|еженедельно|"
     r"ежемесячно|ежегодно|по (?:будням|выходным|понедельникам|вторникам|средам|"
@@ -142,6 +147,12 @@ class Assistant:
                         if russian
                         else "Please include the date, time, and UTC offset."
                     )
+                elif any(item and item.problem == "ambiguous_date" for item in temporal):
+                    question = (
+                        "Уточните, пожалуйста, дату поездки."
+                        if russian
+                        else "Could you clarify the date?"
+                    )
                 else:
                     question = (
                         "Укажите дату и время в одном сообщении, пожалуйста."
@@ -167,12 +178,17 @@ class Assistant:
                 result = AssistantReply(
                     "Заметка не опубликована." if russian else "The note has not been shared."
                 )
+        proposed_intents = (
+            tuple(extracted.intents) if not error and extracted.mode == "propose" else ()
+        )
         return ProcessingResult(
             "needs_review" if needs_review else "processed",
             record,
             transcript,
             result,
             share_request,
+            proposed_intents,
+            tuple(temporal),
         )
 
 
@@ -222,6 +238,7 @@ def _time_proposals(
 def _checked_reply(turn: TurnInput, output: Extraction) -> tuple[AssistantReply, str | None]:
     known = {row.seq for row in turn.recent if row.role == "user"}
     options = tuple(option.strip() for option in output.options)
+    invalid_source_phrase = any(intent.source_phrase not in turn.text for intent in output.intents)
     invalid_reference = (
         output.target_seq is not None
         and output.target_seq not in known
@@ -239,14 +256,18 @@ def _checked_reply(turn: TurnInput, output: Extraction) -> tuple[AssistantReply,
         or len({option.casefold() for option in options}) != len(options)
         or len(options) == 1
     )
-    if invalid_reference or malformed:
+    if invalid_reference or invalid_source_phrase or malformed:
         prompt = (
             "Уточните, пожалуйста, что именно вы имеете в виду."
             if search(r"[А-Яа-яЁё]", turn.text)
             else "Could you clarify what you mean?"
         )
         return AssistantReply(prompt, asks=True), (
-            "invalid_reference" if invalid_reference else "invalid_extraction_shape"
+            "invalid_reference"
+            if invalid_reference
+            else "unquoted_source_phrase"
+            if invalid_source_phrase
+            else "invalid_extraction_shape"
         )
     return AssistantReply(
         output.reply.strip(),

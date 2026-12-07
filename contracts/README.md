@@ -79,8 +79,9 @@ Enrollment and session semantics (MIV-04):
   - `owner_id` is accountability: who controls edits, visibility and deletion.
   - `assignee_id` is who is expected to act. Assignment does not grant access to other private
     records.
-- A private record is visible only to its owner. Authorization is enforced in backend services and
-  repositories, never by client filtering or model output.
+- A private record is visible only to its owner, except that a task is also visible to its specific
+  active assignee. Authorization is enforced in backend services and repositories, never by client
+  filtering or model output.
 - Anything that points to another record (`RecordRef`, search citations, notification deep links)
   is filtered by authorization before it is returned. Guessed IDs return `404`, not `403`.
 - `Capture.original` is immutable: `PATCH /captures/{id}` accepts only `visibility`. Corrections
@@ -175,7 +176,6 @@ This replaces the spec's `POST /actions/{id}/approve|reject`. There is one resol
 ## Not yet in this contract
 
 Each of these ships its typed contract and fixtures with its own ticket:
-- Domain CRUD for tasks, shopping, trips, recipes, movies, calendar and reminders.
-- Search and Inbox.
+- Domain CRUD for recipes, movies, calendar and reminders.
 - Google connect and callback.
 - Notification preferences and deep links.

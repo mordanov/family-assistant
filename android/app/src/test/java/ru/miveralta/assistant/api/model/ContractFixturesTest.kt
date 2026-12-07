@@ -37,6 +37,15 @@ class ContractFixturesTest {
         "ResolveRequest" to ResolveRequest.serializer(),
         "ActionRecord" to ActionRecord.serializer(),
         "IntegrationStatus" to IntegrationStatus.serializer(),
+        "Idea" to Idea.serializer(),
+        "IdeaCreate" to IdeaCreate.serializer(),
+        "Trip" to Trip.serializer(),
+        "TripCreate" to TripCreate.serializer(),
+        "TripDateChange" to TripDateChange.serializer(),
+        "Task" to Task.serializer(),
+        "TaskCreate" to TaskCreate.serializer(),
+        "ShoppingItem" to ShoppingItem.serializer(),
+        "ShoppingItemCreate" to ShoppingItemCreate.serializer(),
     )
 
     private val fixtures: List<File> =

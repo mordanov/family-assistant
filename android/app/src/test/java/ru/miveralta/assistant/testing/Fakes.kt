@@ -12,15 +12,32 @@ import ru.miveralta.assistant.api.model.EnrollmentChallenge
 import ru.miveralta.assistant.api.model.EnrollmentCreateRequest
 import ru.miveralta.assistant.api.model.EnrollmentStatusResponse
 import ru.miveralta.assistant.api.model.FamilySummary
+import ru.miveralta.assistant.api.model.FamilyMember
+import ru.miveralta.assistant.api.model.Idea
+import ru.miveralta.assistant.api.model.IdeaCreate
+import ru.miveralta.assistant.api.model.IdeaPatch
 import ru.miveralta.assistant.api.model.Me
 import ru.miveralta.assistant.api.model.Interaction
 import ru.miveralta.assistant.api.model.Message
 import ru.miveralta.assistant.api.model.Page
+import ru.miveralta.assistant.api.model.PreparationItem
+import ru.miveralta.assistant.api.model.PreparationItemPatch
 import ru.miveralta.assistant.api.model.RelationshipDecision
 import ru.miveralta.assistant.api.model.RelationshipSuggestion
 import ru.miveralta.assistant.api.model.ResolveRequest
 import ru.miveralta.assistant.api.model.SearchHit
 import ru.miveralta.assistant.api.model.Capture
+import ru.miveralta.assistant.api.model.ShoppingItem
+import ru.miveralta.assistant.api.model.ShoppingItemCreate
+import ru.miveralta.assistant.api.model.ShoppingItemPatch
+import ru.miveralta.assistant.api.model.ShoppingList
+import ru.miveralta.assistant.api.model.Task
+import ru.miveralta.assistant.api.model.TaskCreate
+import ru.miveralta.assistant.api.model.TaskPatch
+import ru.miveralta.assistant.api.model.Trip
+import ru.miveralta.assistant.api.model.TripCreate
+import ru.miveralta.assistant.api.model.TripDateChange
+import ru.miveralta.assistant.api.model.TripPatch
 import ru.miveralta.assistant.api.model.UserSummary
 
 val T0: Instant = Instant.parse("2025-01-01T10:00:00Z")
@@ -163,4 +180,124 @@ class FakeAuthApi : AuthApi {
         relationshipId: UUID,
     ): RelationshipSuggestion =
         throw UnsupportedOperationException("undoRelationship is not configured in FakeAuthApi")
+
+    override suspend fun familyMembers(accessToken: String): List<FamilyMember> =
+        throw UnsupportedOperationException("familyMembers is not configured in FakeAuthApi")
+
+    override suspend fun ideas(
+        accessToken: String,
+        cursor: String?,
+        limit: Int,
+        query: String?,
+    ): Page<Idea> =
+        throw UnsupportedOperationException("ideas is not configured in FakeAuthApi")
+
+    override suspend fun getIdea(accessToken: String, ideaId: UUID): Idea =
+        throw UnsupportedOperationException("getIdea is not configured in FakeAuthApi")
+
+    override suspend fun createIdea(
+        accessToken: String,
+        key: UUID,
+        body: IdeaCreate,
+    ): Idea = throw UnsupportedOperationException("createIdea is not configured in FakeAuthApi")
+
+    override suspend fun updateIdea(
+        accessToken: String,
+        ideaId: UUID,
+        body: IdeaPatch,
+    ): Idea = throw UnsupportedOperationException("updateIdea is not configured in FakeAuthApi")
+
+    override suspend fun archiveIdea(accessToken: String, ideaId: UUID) =
+        throw UnsupportedOperationException("archiveIdea is not configured in FakeAuthApi")
+
+    override suspend fun trips(
+        accessToken: String,
+        cursor: String?,
+        limit: Int,
+        query: String?,
+    ): Page<Trip> =
+        throw UnsupportedOperationException("trips is not configured in FakeAuthApi")
+
+    override suspend fun getTrip(accessToken: String, tripId: UUID): Trip =
+        throw UnsupportedOperationException("getTrip is not configured in FakeAuthApi")
+
+    override suspend fun createTrip(
+        accessToken: String,
+        key: UUID,
+        body: TripCreate,
+    ): Trip = throw UnsupportedOperationException("createTrip is not configured in FakeAuthApi")
+
+    override suspend fun updateTrip(
+        accessToken: String,
+        tripId: UUID,
+        body: TripPatch,
+    ): Trip = throw UnsupportedOperationException("updateTrip is not configured in FakeAuthApi")
+
+    override suspend fun updateTripPreparationItem(
+        accessToken: String,
+        tripId: UUID,
+        itemId: UUID,
+        body: PreparationItemPatch,
+    ): PreparationItem =
+        throw UnsupportedOperationException("updateTripPreparationItem is not configured in FakeAuthApi")
+
+    override suspend fun tripDateHistory(
+        accessToken: String,
+        tripId: UUID,
+    ): List<TripDateChange> =
+        throw UnsupportedOperationException("tripDateHistory is not configured in FakeAuthApi")
+
+    override suspend fun archiveTrip(accessToken: String, tripId: UUID) =
+        throw UnsupportedOperationException("archiveTrip is not configured in FakeAuthApi")
+
+    override suspend fun tasks(accessToken: String, cursor: String?, limit: Int): Page<Task> =
+        throw UnsupportedOperationException("tasks is not configured in FakeAuthApi")
+
+    override suspend fun getTask(accessToken: String, taskId: UUID): Task =
+        throw UnsupportedOperationException("getTask is not configured in FakeAuthApi")
+
+    override suspend fun createTask(
+        accessToken: String,
+        key: UUID,
+        body: TaskCreate,
+    ): Task = throw UnsupportedOperationException("createTask is not configured in FakeAuthApi")
+
+    override suspend fun updateTask(
+        accessToken: String,
+        taskId: UUID,
+        body: TaskPatch,
+    ): Task = throw UnsupportedOperationException("updateTask is not configured in FakeAuthApi")
+
+    override suspend fun cancelTask(accessToken: String, taskId: UUID) =
+        throw UnsupportedOperationException("cancelTask is not configured in FakeAuthApi")
+
+    override suspend fun shoppingList(
+        accessToken: String,
+        cursor: String?,
+        limit: Int,
+    ): ShoppingList =
+        throw UnsupportedOperationException("shoppingList is not configured in FakeAuthApi")
+
+    override suspend fun addShoppingItem(
+        accessToken: String,
+        key: UUID,
+        body: ShoppingItemCreate,
+    ): ShoppingItem =
+        throw UnsupportedOperationException("addShoppingItem is not configured in FakeAuthApi")
+
+    override suspend fun updateShoppingItem(
+        accessToken: String,
+        itemId: UUID,
+        body: ShoppingItemPatch,
+    ): ShoppingItem =
+        throw UnsupportedOperationException("updateShoppingItem is not configured in FakeAuthApi")
+
+    override suspend fun purchaseShoppingItem(accessToken: String, itemId: UUID): ShoppingItem =
+        throw UnsupportedOperationException("purchaseShoppingItem is not configured in FakeAuthApi")
+
+    override suspend fun undoShoppingPurchase(accessToken: String, itemId: UUID): ShoppingItem =
+        throw UnsupportedOperationException("undoShoppingPurchase is not configured in FakeAuthApi")
+
+    override suspend fun removeShoppingItem(accessToken: String, itemId: UUID) =
+        throw UnsupportedOperationException("removeShoppingItem is not configured in FakeAuthApi")
 }

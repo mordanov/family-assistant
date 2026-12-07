@@ -105,6 +105,11 @@ internal fun HomeScreen(me: Me, viewModel: AppViewModel, onLogout: () -> Unit) {
                     CaptureScreen(me.device.id, viewModel, history = true, Modifier.padding(padding))
                 HomeDestination.INBOX -> InboxScreen(me.device.id, viewModel, Modifier.padding(padding))
                 HomeDestination.SEARCH -> SearchScreen(me.device.id, viewModel, Modifier.padding(padding))
+                HomeDestination.IDEAS -> IdeasScreen(me.device.id, viewModel, Modifier.padding(padding))
+                HomeDestination.TRIPS -> TripsScreen(me.device.id, viewModel, Modifier.padding(padding))
+                HomeDestination.TASKS ->
+                    TasksScreen(me.device.id, me.user.id, viewModel, Modifier.padding(padding))
+                HomeDestination.SHOPPING -> ShoppingScreen(me.device.id, viewModel, Modifier.padding(padding))
                 else -> UnavailableScreen(destination, Modifier.padding(padding))
             }
         }

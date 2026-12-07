@@ -12,9 +12,11 @@ import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.Multipart
+import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Part
@@ -30,16 +32,33 @@ import ru.miveralta.assistant.api.model.EnrollmentChallenge
 import ru.miveralta.assistant.api.model.EnrollmentCreateRequest
 import ru.miveralta.assistant.api.model.EnrollmentStatusResponse
 import ru.miveralta.assistant.api.model.ErrorEnvelope
+import ru.miveralta.assistant.api.model.FamilyMember
+import ru.miveralta.assistant.api.model.Idea
+import ru.miveralta.assistant.api.model.IdeaCreate
+import ru.miveralta.assistant.api.model.IdeaPatch
 import ru.miveralta.assistant.api.model.Interaction
 import ru.miveralta.assistant.api.model.Message
 import ru.miveralta.assistant.api.model.Me
 import ru.miveralta.assistant.api.model.Page
+import ru.miveralta.assistant.api.model.PreparationItem
+import ru.miveralta.assistant.api.model.PreparationItemPatch
 import ru.miveralta.assistant.api.model.RelationshipDecision
 import ru.miveralta.assistant.api.model.RelationshipResolveRequest
 import ru.miveralta.assistant.api.model.RelationshipSuggestion
 import ru.miveralta.assistant.api.model.ResolveRequest
 import ru.miveralta.assistant.api.model.SearchHit
 import ru.miveralta.assistant.api.model.RefreshRequest
+import ru.miveralta.assistant.api.model.ShoppingItem
+import ru.miveralta.assistant.api.model.ShoppingItemCreate
+import ru.miveralta.assistant.api.model.ShoppingItemPatch
+import ru.miveralta.assistant.api.model.ShoppingList
+import ru.miveralta.assistant.api.model.Task
+import ru.miveralta.assistant.api.model.TaskCreate
+import ru.miveralta.assistant.api.model.TaskPatch
+import ru.miveralta.assistant.api.model.Trip
+import ru.miveralta.assistant.api.model.TripCreate
+import ru.miveralta.assistant.api.model.TripDateChange
+import ru.miveralta.assistant.api.model.TripPatch
 
 /** A non-2xx answer from the backend, carrying the stable error [code]. */
 class ApiException(val status: Int, val code: String?, val retryAfterSeconds: Long? = null) :
@@ -98,6 +117,49 @@ interface AuthApi {
         decision: RelationshipDecision,
     ): RelationshipSuggestion
     suspend fun undoRelationship(accessToken: String, relationshipId: UUID): RelationshipSuggestion
+    suspend fun familyMembers(accessToken: String): List<FamilyMember>
+    suspend fun ideas(
+        accessToken: String,
+        cursor: String? = null,
+        limit: Int = 50,
+        query: String? = null,
+    ): Page<Idea>
+    suspend fun getIdea(accessToken: String, ideaId: UUID): Idea
+    suspend fun createIdea(accessToken: String, key: UUID, body: IdeaCreate): Idea
+    suspend fun updateIdea(accessToken: String, ideaId: UUID, body: IdeaPatch): Idea
+    suspend fun archiveIdea(accessToken: String, ideaId: UUID)
+    suspend fun trips(
+        accessToken: String,
+        cursor: String? = null,
+        limit: Int = 50,
+        query: String? = null,
+    ): Page<Trip>
+    suspend fun getTrip(accessToken: String, tripId: UUID): Trip
+    suspend fun createTrip(accessToken: String, key: UUID, body: TripCreate): Trip
+    suspend fun updateTrip(accessToken: String, tripId: UUID, body: TripPatch): Trip
+    suspend fun updateTripPreparationItem(
+        accessToken: String,
+        tripId: UUID,
+        itemId: UUID,
+        body: PreparationItemPatch,
+    ): PreparationItem
+    suspend fun tripDateHistory(accessToken: String, tripId: UUID): List<TripDateChange>
+    suspend fun archiveTrip(accessToken: String, tripId: UUID)
+    suspend fun tasks(accessToken: String, cursor: String? = null, limit: Int = 50): Page<Task>
+    suspend fun getTask(accessToken: String, taskId: UUID): Task
+    suspend fun createTask(accessToken: String, key: UUID, body: TaskCreate): Task
+    suspend fun updateTask(accessToken: String, taskId: UUID, body: TaskPatch): Task
+    suspend fun cancelTask(accessToken: String, taskId: UUID)
+    suspend fun shoppingList(
+        accessToken: String,
+        cursor: String? = null,
+        limit: Int = 50,
+    ): ShoppingList
+    suspend fun addShoppingItem(accessToken: String, key: UUID, body: ShoppingItemCreate): ShoppingItem
+    suspend fun updateShoppingItem(accessToken: String, itemId: UUID, body: ShoppingItemPatch): ShoppingItem
+    suspend fun purchaseShoppingItem(accessToken: String, itemId: UUID): ShoppingItem
+    suspend fun undoShoppingPurchase(accessToken: String, itemId: UUID): ShoppingItem
+    suspend fun removeShoppingItem(accessToken: String, itemId: UUID)
 }
 
 private interface AuthService {
@@ -215,6 +277,163 @@ private interface AuthService {
         @Header("Authorization") bearer: String,
         @Path("relationshipId") relationshipId: String,
     ): RelationshipSuggestion
+
+    @GET("api/v1/families/current/members")
+    suspend fun familyMembers(@Header("Authorization") bearer: String): List<FamilyMember>
+
+    @GET("api/v1/ideas")
+    suspend fun ideas(
+        @Header("Authorization") bearer: String,
+        @Query("cursor") cursor: String?,
+        @Query("limit") limit: Int,
+        @Query("q") query: String?,
+    ): Page<Idea>
+
+    @GET("api/v1/ideas/{ideaId}")
+    suspend fun getIdea(
+        @Header("Authorization") bearer: String,
+        @Path("ideaId") ideaId: String,
+    ): Idea
+
+    @POST("api/v1/ideas")
+    suspend fun createIdea(
+        @Header("Authorization") bearer: String,
+        @Header("Idempotency-Key") key: String,
+        @Body body: IdeaCreate,
+    ): Idea
+
+    @PATCH("api/v1/ideas/{ideaId}")
+    suspend fun updateIdea(
+        @Header("Authorization") bearer: String,
+        @Path("ideaId") ideaId: String,
+        @Body body: IdeaPatch,
+    ): Idea
+
+    @DELETE("api/v1/ideas/{ideaId}")
+    suspend fun archiveIdea(
+        @Header("Authorization") bearer: String,
+        @Path("ideaId") ideaId: String,
+    ): Response<Unit>
+
+    @GET("api/v1/trips")
+    suspend fun trips(
+        @Header("Authorization") bearer: String,
+        @Query("cursor") cursor: String?,
+        @Query("limit") limit: Int,
+        @Query("q") query: String?,
+    ): Page<Trip>
+
+    @GET("api/v1/trips/{tripId}")
+    suspend fun getTrip(
+        @Header("Authorization") bearer: String,
+        @Path("tripId") tripId: String,
+    ): Trip
+
+    @POST("api/v1/trips")
+    suspend fun createTrip(
+        @Header("Authorization") bearer: String,
+        @Header("Idempotency-Key") key: String,
+        @Body body: TripCreate,
+    ): Trip
+
+    @PATCH("api/v1/trips/{tripId}")
+    suspend fun updateTrip(
+        @Header("Authorization") bearer: String,
+        @Path("tripId") tripId: String,
+        @Body body: TripPatch,
+    ): Trip
+
+    @PATCH("api/v1/trips/{tripId}/preparation/{itemId}")
+    suspend fun updateTripPreparationItem(
+        @Header("Authorization") bearer: String,
+        @Path("tripId") tripId: String,
+        @Path("itemId") itemId: String,
+        @Body body: PreparationItemPatch,
+    ): PreparationItem
+
+    @GET("api/v1/trips/{tripId}/history")
+    suspend fun tripDateHistory(
+        @Header("Authorization") bearer: String,
+        @Path("tripId") tripId: String,
+    ): List<TripDateChange>
+
+    @DELETE("api/v1/trips/{tripId}")
+    suspend fun archiveTrip(
+        @Header("Authorization") bearer: String,
+        @Path("tripId") tripId: String,
+    ): Response<Unit>
+
+    @GET("api/v1/tasks")
+    suspend fun tasks(
+        @Header("Authorization") bearer: String,
+        @Query("cursor") cursor: String?,
+        @Query("limit") limit: Int,
+    ): Page<Task>
+
+    @GET("api/v1/tasks/{taskId}")
+    suspend fun getTask(
+        @Header("Authorization") bearer: String,
+        @Path("taskId") taskId: String,
+    ): Task
+
+    @POST("api/v1/tasks")
+    suspend fun createTask(
+        @Header("Authorization") bearer: String,
+        @Header("Idempotency-Key") key: String,
+        @Body body: TaskCreate,
+    ): Task
+
+    @PATCH("api/v1/tasks/{taskId}")
+    suspend fun updateTask(
+        @Header("Authorization") bearer: String,
+        @Path("taskId") taskId: String,
+        @Body body: TaskPatch,
+    ): Task
+
+    @DELETE("api/v1/tasks/{taskId}")
+    suspend fun cancelTask(
+        @Header("Authorization") bearer: String,
+        @Path("taskId") taskId: String,
+    ): Response<Unit>
+
+    @GET("api/v1/shopping")
+    suspend fun shoppingList(
+        @Header("Authorization") bearer: String,
+        @Query("cursor") cursor: String?,
+        @Query("limit") limit: Int,
+    ): ShoppingList
+
+    @POST("api/v1/shopping/items")
+    suspend fun addShoppingItem(
+        @Header("Authorization") bearer: String,
+        @Header("Idempotency-Key") key: String,
+        @Body body: ShoppingItemCreate,
+    ): ShoppingItem
+
+    @PATCH("api/v1/shopping/items/{itemId}")
+    suspend fun updateShoppingItem(
+        @Header("Authorization") bearer: String,
+        @Path("itemId") itemId: String,
+        @Body body: ShoppingItemPatch,
+    ): ShoppingItem
+
+    @POST("api/v1/shopping/items/{itemId}/purchase")
+    suspend fun purchaseShoppingItem(
+        @Header("Authorization") bearer: String,
+        @Path("itemId") itemId: String,
+    ): ShoppingItem
+
+    @POST("api/v1/shopping/items/{itemId}/undo")
+    suspend fun undoShoppingPurchase(
+        @Header("Authorization") bearer: String,
+        @Path("itemId") itemId: String,
+    ): ShoppingItem
+
+    @DELETE("api/v1/shopping/items/{itemId}")
+    suspend fun removeShoppingItem(
+        @Header("Authorization") bearer: String,
+        @Path("itemId") itemId: String,
+    ): Response<Unit>
 }
 
 class RetrofitAuthApi(baseUrl: String, httpClient: OkHttpClient = OkHttpClient()) : AuthApi {
@@ -329,6 +548,92 @@ class RetrofitAuthApi(baseUrl: String, httpClient: OkHttpClient = OkHttpClient()
 
     override suspend fun undoRelationship(accessToken: String, relationshipId: UUID) =
         call { service.undoRelationship(bearer(accessToken), relationshipId.toString()) }
+
+    override suspend fun familyMembers(accessToken: String) =
+        call { service.familyMembers(bearer(accessToken)) }
+
+    override suspend fun ideas(accessToken: String, cursor: String?, limit: Int, query: String?) =
+        call { service.ideas(bearer(accessToken), cursor, limit, query) }
+
+    override suspend fun getIdea(accessToken: String, ideaId: UUID) =
+        call { service.getIdea(bearer(accessToken), ideaId.toString()) }
+
+    override suspend fun createIdea(accessToken: String, key: UUID, body: IdeaCreate) =
+        call { service.createIdea(bearer(accessToken), key.toString(), body) }
+
+    override suspend fun updateIdea(accessToken: String, ideaId: UUID, body: IdeaPatch) =
+        call { service.updateIdea(bearer(accessToken), ideaId.toString(), body) }
+
+    override suspend fun archiveIdea(accessToken: String, ideaId: UUID) =
+        call { service.archiveIdea(bearer(accessToken), ideaId.toString()).orThrow() }
+
+    override suspend fun trips(accessToken: String, cursor: String?, limit: Int, query: String?) =
+        call { service.trips(bearer(accessToken), cursor, limit, query) }
+
+    override suspend fun getTrip(accessToken: String, tripId: UUID) =
+        call { service.getTrip(bearer(accessToken), tripId.toString()) }
+
+    override suspend fun createTrip(accessToken: String, key: UUID, body: TripCreate) =
+        call { service.createTrip(bearer(accessToken), key.toString(), body) }
+
+    override suspend fun updateTrip(accessToken: String, tripId: UUID, body: TripPatch) =
+        call { service.updateTrip(bearer(accessToken), tripId.toString(), body) }
+
+    override suspend fun updateTripPreparationItem(
+        accessToken: String,
+        tripId: UUID,
+        itemId: UUID,
+        body: PreparationItemPatch,
+    ) = call {
+        service.updateTripPreparationItem(
+            bearer(accessToken),
+            tripId.toString(),
+            itemId.toString(),
+            body,
+        )
+    }
+
+    override suspend fun tripDateHistory(accessToken: String, tripId: UUID) =
+        call { service.tripDateHistory(bearer(accessToken), tripId.toString()) }
+
+    override suspend fun archiveTrip(accessToken: String, tripId: UUID) =
+        call { service.archiveTrip(bearer(accessToken), tripId.toString()).orThrow() }
+
+    override suspend fun tasks(accessToken: String, cursor: String?, limit: Int) =
+        call { service.tasks(bearer(accessToken), cursor, limit) }
+
+    override suspend fun getTask(accessToken: String, taskId: UUID) =
+        call { service.getTask(bearer(accessToken), taskId.toString()) }
+
+    override suspend fun createTask(accessToken: String, key: UUID, body: TaskCreate) =
+        call { service.createTask(bearer(accessToken), key.toString(), body) }
+
+    override suspend fun updateTask(accessToken: String, taskId: UUID, body: TaskPatch) =
+        call { service.updateTask(bearer(accessToken), taskId.toString(), body) }
+
+    override suspend fun cancelTask(accessToken: String, taskId: UUID) =
+        call { service.cancelTask(bearer(accessToken), taskId.toString()).orThrow() }
+
+    override suspend fun shoppingList(accessToken: String, cursor: String?, limit: Int) =
+        call { service.shoppingList(bearer(accessToken), cursor, limit) }
+
+    override suspend fun addShoppingItem(accessToken: String, key: UUID, body: ShoppingItemCreate) =
+        call { service.addShoppingItem(bearer(accessToken), key.toString(), body) }
+
+    override suspend fun updateShoppingItem(
+        accessToken: String,
+        itemId: UUID,
+        body: ShoppingItemPatch,
+    ) = call { service.updateShoppingItem(bearer(accessToken), itemId.toString(), body) }
+
+    override suspend fun purchaseShoppingItem(accessToken: String, itemId: UUID) =
+        call { service.purchaseShoppingItem(bearer(accessToken), itemId.toString()) }
+
+    override suspend fun undoShoppingPurchase(accessToken: String, itemId: UUID) =
+        call { service.undoShoppingPurchase(bearer(accessToken), itemId.toString()) }
+
+    override suspend fun removeShoppingItem(accessToken: String, itemId: UUID) =
+        call { service.removeShoppingItem(bearer(accessToken), itemId.toString()).orThrow() }
 
     private fun bearer(token: String) = "Bearer $token"
 
