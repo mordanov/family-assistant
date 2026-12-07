@@ -1155,6 +1155,14 @@ the initiating user/family and intended action. Android confirmation and
 action controls resolve the backend interaction. The admin Web UI does
 not resolve member conversations or assistant actions.
 
+The capture worker appends a private assistant response in the same
+transaction as the interpretation and job completion. It uses at most eight
+earlier messages from the owner's thread; choices or clarification answers
+also carry their original question. Conversation corrections and retractions
+reference an earlier turn and exclude it from subsequent AI context without
+modifying the original. Discussion creates no family record. Extracted
+intents are proposals only; server authorization and execution remain separate.
+
 ## 8.7. Temporal resolution and context
 
 Implement a dedicated temporal-resolution layer used by conversation,

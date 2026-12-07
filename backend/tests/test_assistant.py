@@ -1,0 +1,373 @@
+import asyncio
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+
+from app.core.clock import utcnow
+from app.domains.capture.processing import process_once
+from tests.test_captures import PAYLOAD
+from tests.test_identity import API, Env, bearer, enrolled_device
+from tests.test_identity import env as env  # noqa: F401
+
+
+@pytest.fixture(autouse=True)
+async def clean_queue(env: Env) -> None:
+    await env.sql("TRUNCATE jobs, outbox_events")
+
+
+async def test_bounded_context_and_one_use_choice(env: Env, tmp_path: Path) -> None:
+    from app.domains.capture.assistant import Assistant
+    from app.domains.capture.assistant_types import Extraction, TurnInput
+
+    headers = bearer((await enrolled_device(env, "Turn owner"))["access_token"])
+    peer = bearer((await enrolled_device(env, "Turn peer"))["access_token"])
+
+    async def capture(text: str, actor: dict[str, str]) -> dict[str, Any]:
+        response = await env.member.post(
+            f"{API}/captures",
+            json={**PAYLOAD, "text": text},
+            headers={**actor, "Idempotency-Key": str(uuid4())},
+        )
+        assert response.status_code == 202
+        result: dict[str, Any] = response.json()
+        return result
+
+    class Provider:
+        async def transcribe(self, file: Path) -> str:
+            raise AssertionError("text must not call transcription")
+
+        async def extract(self, turn: TurnInput) -> Extraction:
+            context = [message.text for message in turn.recent]
+            assert "Other member's private text" not in context
+            if turn.text == "Add two more to that trip":
+                assert "Weekend trip to Madrid" in context
+                return Extraction(
+                    mode="clarify",
+                    reply="Two more people or nights?",
+                    options=["People", "Nights"],
+                    intents=[],
+                    target_seq=None,
+                )
+            if turn.text == "Nights":
+                assert turn.reply_to == "Two more people or nights?"
+            return Extraction(
+                mode="discussion",
+                reply="Noted in conversation only.",
+                options=[],
+                intents=[],
+                target_seq=None,
+            )
+
+    worker = Assistant(
+        Provider(),
+        tmp_path,
+        extraction_model="synthetic-extraction",
+        transcription_model="synthetic-audio",
+    )
+    first = await capture("Weekend trip to Madrid", headers)
+    await capture("Other member's private text", peer)
+    other = await capture("Add two more to that trip", headers)
+    for _ in range(3):
+        assert await process_once(env.app.state.db, worker)
+    path = f"{API}/captures/{other['id']}"
+    assert (await env.member.get(path, headers=headers)).json()["status"] == "needs_review"
+    listed = await env.member.get(
+        f"{API}/interactions", headers=headers, params={"status": "pending"}
+    )
+    interaction = listed.json()["items"][0]
+    resolve = f"{API}/interactions/{interaction['id']}/resolve"
+    body = {"type": "choose", "option_id": interaction["options"][1]["id"]}
+    key = str(uuid4())
+    assert (
+        await env.member.post(resolve, json=body, headers={**peer, "Idempotency-Key": key})
+    ).status_code == 404
+    responses = await asyncio.gather(
+        *(
+            env.member.post(resolve, json=body, headers={**headers, "Idempotency-Key": key})
+            for _ in range(2)
+        )
+    )
+    assert all(response.status_code == 200 for response in responses)
+    answers = [response.json() for response in responses]
+    assert answers[0] == answers[1]
+    assert answers[0]["status"] == "resolved"
+    conflict = await env.member.post(
+        resolve,
+        json={"type": "choose", "option_id": interaction["options"][0]["id"]},
+        headers={**headers, "Idempotency-Key": key},
+    )
+    assert conflict.json()["error"]["code"] == "idempotency_key_reused"
+    replay = await env.member.post(
+        resolve, json=body, headers={**headers, "Idempotency-Key": str(uuid4())}
+    )
+    assert replay.status_code == 409
+    assert await process_once(env.app.state.db, worker)
+    page = await env.member.get(
+        f"{API}/conversations/{first['conversation_id']}/messages",
+        headers=headers,
+        params={"after_seq": 0},
+    )
+    turns = page.json()["items"]
+    assert [turn["seq"] for turn in turns] == list(range(1, 7))
+    assert [turn["text"] for turn in turns if turn["role"] == "user"].count("Nights") == 1
+    assert turns[-1]["text"] == "Noted in conversation only."
+
+
+async def test_newer_job_waits_for_earlier_turn_without_spending_an_attempt(env: Env) -> None:
+    from app.domains.capture.assistant_types import AssistantReply
+    from app.domains.capture.processing import CaptureWork, ProcessingResult
+
+    headers = bearer((await enrolled_device(env, "Ordering owner"))["access_token"])
+    for note in ("First note", "Second note"):
+        response = await env.member.post(
+            f"{API}/captures",
+            json={**PAYLOAD, "text": note},
+            headers={**headers, "Idempotency-Key": str(uuid4())},
+        )
+        assert response.status_code == 202
+    await env.sql("""
+        UPDATE jobs SET priority=1 WHERE id = (SELECT id FROM jobs ORDER BY created_at DESC LIMIT 1)
+    """)
+    completed: list[str] = []
+
+    async def process(work: CaptureWork) -> ProcessingResult:
+        assert work.original.text is not None
+        if work.original.text == "Second note":
+            assert "reply to First note" in [message.text for message in work.recent]
+        completed.append(work.original.text)
+        return ProcessingResult(
+            "processed",
+            {},
+            reply=AssistantReply(f"reply to {work.original.text}"),
+        )
+
+    assert await process_once(env.app.state.db, process)
+    assert completed == []
+    assert (await env.sql("SELECT attempts FROM jobs WHERE priority=1"))[0][0] == 0
+    assert await process_once(env.app.state.db, process)
+    await env.sql("UPDATE jobs SET available_at=now() WHERE priority=1")
+    assert await process_once(env.app.state.db, process)
+    assert completed == ["First note", "Second note"]
+
+
+async def test_insufficient_lease_budget_refunds_without_calling_provider(
+    env: Env,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.domains.capture import conversation, processing
+    from app.domains.capture.processing import CaptureWork, ProcessingResult
+
+    headers = bearer((await enrolled_device(env, "Slow setup owner"))["access_token"])
+    created = await env.member.post(
+        f"{API}/captures",
+        json=PAYLOAD,
+        headers={**headers, "Idempotency-Key": str(uuid4())},
+    )
+    assert created.status_code == 202
+    real_context = conversation.context
+
+    async def slow_context(
+        *args: Any,
+        **kwargs: Any,
+    ) -> Any:
+        result = await real_context(*args, **kwargs)
+        monkeypatch.setattr(processing, "utcnow", lambda: utcnow() + timedelta(seconds=5))
+        return result
+
+    async def call(_: CaptureWork) -> ProcessingResult:
+        pytest.fail("must not start provider when there is insufficient lease time")
+
+    monkeypatch.setattr(conversation, "context", slow_context)
+    assert await process_once(env.app.state.db, call, timeout_seconds=6, lease_seconds=10)
+    state = await env.sql("SELECT status, attempts, lease_token FROM jobs")
+    assert tuple(state[0]) == ("pending", 0, None)
+    capture = await env.member.get(f"{API}/captures/{created.json()['id']}", headers=headers)
+    assert capture.json()["status"] == "received"
+
+
+async def test_retracted_turn_is_still_visible_but_not_sent_in_later_context(
+    env: Env, tmp_path: Path
+) -> None:
+    from app.domains.capture.assistant import Assistant
+    from app.domains.capture.assistant_types import Extraction, ProposedIntent, TurnInput
+
+    headers = bearer((await enrolled_device(env, "Correction owner"))["access_token"])
+    original = "The old trip was Madrid."
+
+    class Provider:
+        async def transcribe(self, file: Path) -> str:
+            raise AssertionError("unexpected audio")
+
+        async def extract(self, turn: TurnInput) -> Extraction:
+            def prior() -> int:
+                return next(message.seq for message in turn.recent if message.text == original)
+
+            if turn.text == original:
+                return Extraction(
+                    mode="clarify",
+                    reply="Which month?",
+                    options=[],
+                    intents=[],
+                    target_seq=None,
+                )
+            if turn.text == "Add two nights to that trip and get bread":
+                return Extraction(
+                    mode="propose",
+                    reply="Two proposals for review.",
+                    options=[],
+                    target_seq=None,
+                    intents=[
+                        ProposedIntent(
+                            intent="trip.create",
+                            subject="Madrid",
+                            detail="Two additional nights",
+                            confidence=0.9,
+                            referenced_seq=prior(),
+                        ),
+                        ProposedIntent(
+                            intent="shopping.add",
+                            subject="Bread",
+                            detail=None,
+                            confidence=0.9,
+                            referenced_seq=None,
+                        ),
+                    ],
+                )
+            if turn.text == "Retract the first turn":
+                return Extraction(
+                    mode="retract",
+                    reply="That turn is excluded from future context.",
+                    options=[],
+                    intents=[],
+                    target_seq=prior(),
+                )
+            if turn.text == "What was the first message?":
+                assert original not in [message.text for message in turn.recent]
+            return Extraction(
+                mode="discussion", reply="Let’s discuss.", options=[], intents=[], target_seq=None
+            )
+
+    worker = Assistant(
+        Provider(),
+        tmp_path,
+        extraction_model="synthetic-extraction",
+        transcription_model="synthetic-audio",
+    )
+    responses: list[dict[str, Any]] = []
+    for note in (
+        original,
+        "Add two nights to that trip and get bread",
+        "Retract the first turn",
+        "What was the first message?",
+    ):
+        response = await env.member.post(
+            f"{API}/captures",
+            json={**PAYLOAD, "text": note},
+            headers={**headers, "Idempotency-Key": str(uuid4())},
+        )
+        assert response.status_code == 202
+        responses.append(response.json())
+        assert await process_once(env.app.state.db, worker)
+    proposal = (
+        await env.member.get(f"{API}/captures/{responses[1]['id']}", headers=headers)
+    ).json()
+    assert proposal["status"] == "needs_review"
+    page = await env.member.get(
+        f"{API}/conversations/{responses[0]['conversation_id']}/messages",
+        headers=headers,
+    )
+    assert page.status_code == 200
+    assert original in [message["text"] for message in page.json()["items"]]
+    assert page.json()["items"][0]["role"] == "assistant"
+    assert page.json()["items"][0]["text"] == "Let’s discuss."
+    assert all(message["results"] == [] for message in page.json()["items"])
+    prompts = await env.member.get(f"{API}/interactions", headers=headers)
+    assert [(item["prompt"], item["status"]) for item in prompts.json()["items"]] == [
+        ("Which month?", "cancelled")
+    ]
+    from app.core.errors import ApiError
+    from app.domains.capture.service import reprocess
+    from app.domains.identity.content_access import ContentAccess
+
+    me = (await env.member.get(f"{API}/auth/me", headers=headers)).json()
+    access = ContentAccess(UUID(me["family"]["id"]), UUID(me["user"]["id"]))
+    async with env.app.state.db.sessionmaker() as db:
+        with pytest.raises(ApiError) as error:
+            await reprocess(db, access, UUID(responses[0]["id"]), uuid4(), version="test-rerun")
+    assert error.value.status_code == 409
+
+
+async def test_transcription_retry_keeps_original_audio(env: Env, tmp_path: Path) -> None:
+    from app.domains.capture.assistant import Assistant
+    from app.domains.capture.assistant_types import Extraction, ProviderFailure, TurnInput
+
+    env.app.state.settings.attachment_dir = tmp_path
+    headers = bearer((await enrolled_device(env, "Voice owner"))["access_token"])
+    audio = b"\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00M4A isom"
+    uploaded = await env.member.post(
+        f"{API}/attachments",
+        headers={**headers, "Idempotency-Key": str(uuid4())},
+        data={"kind": "audio"},
+        files={"file": ("voice.m4a", audio, "audio/mp4")},
+    )
+    assert uploaded.status_code == 201
+    attachment = uploaded.json()["id"]
+    created = await env.member.post(
+        f"{API}/captures",
+        headers={**headers, "Idempotency-Key": str(uuid4())},
+        json={**PAYLOAD, "source": "chat_voice", "text": None, "attachment_ids": [attachment]},
+    )
+    assert created.status_code == 202
+    capture_id = created.json()["id"]
+    await env.sql("UPDATE jobs SET max_attempts=1")
+
+    class Provider:
+        ready = False
+
+        async def transcribe(self, file: Path) -> str:
+            assert await asyncio.to_thread(file.read_bytes) == audio
+            if not self.ready:
+                raise ProviderFailure("transcription_unavailable")
+            return "Transcript of the synthetic recording."
+
+        async def extract(self, turn: TurnInput) -> Extraction:
+            assert turn.text == "Transcript of the synthetic recording."
+            return Extraction(
+                mode="discussion", reply="Heard.", options=[], intents=[], target_seq=None
+            )
+
+    provider = Provider()
+    worker = Assistant(
+        provider,
+        tmp_path,
+        extraction_model="synthetic-extraction",
+        transcription_model="synthetic-audio",
+    )
+    path = f"{API}/captures/{capture_id}"
+    assert await process_once(env.app.state.db, worker)
+    failed = (await env.member.get(path, headers=headers)).json()
+    assert failed["failure"]["code"] == "transcription_unavailable"
+    assert failed["failure"]["retryable"] is True
+    assert (
+        await env.member.get(f"{API}/attachments/{attachment}/content", headers=headers)
+    ).content == audio
+    provider.ready = True
+    assert (
+        await env.member.post(f"{path}/retry", headers={**headers, "Idempotency-Key": str(uuid4())})
+    ).status_code == 200
+    assert await process_once(env.app.state.db, worker)
+    finished = (await env.member.get(path, headers=headers)).json()
+    assert finished["original"] == failed["original"]
+    assert finished["transcript"] == "Transcript of the synthetic recording."
+    assert finished["status"] == "processed"
+    run = await env.sql(
+        """
+        SELECT result FROM capture_interpretations i
+        JOIN capture_processing_runs r ON r.id=i.run_id WHERE r.capture_id=:id
+        """,
+        id=UUID(capture_id),
+    )
+    assert "synthetic-audio" in str(run[0][0])

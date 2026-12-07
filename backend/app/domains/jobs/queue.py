@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -114,6 +114,22 @@ async def finish(
     _settle(job, now, error, retryable=retryable)
     await db.flush()
     return job
+
+
+async def defer(db: AsyncSession, job_id: UUID, token: UUID, now: datetime) -> Job | None:
+    """Release a still-owned lease without spending an attempt when processing cannot start."""
+    return await db.scalar(
+        update(Job)
+        .where(Job.id == job_id, Job.lease_token == token, Job.lease_until > now)
+        .values(
+            status="pending",
+            lease_token=None,
+            lease_until=None,
+            available_at=now + timedelta(seconds=1),
+            attempts=Job.attempts - 1,
+        )
+        .returning(Job)
+    )
 
 
 async def recover(db: AsyncSession, now: datetime, *, limit: int = 100) -> list[Job]:

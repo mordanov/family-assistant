@@ -62,6 +62,27 @@ docker compose exec assistant-worker python -m scripts.capture_jobs reprocess \
   --idempotency-key REQUEST_UUID --version intake-v2
 ```
 
+### Assistant AI worker
+
+Stop the old API, worker, and scheduler before migration `0006`: an old API
+can otherwise accept a capture after the one-time backfill and leave it
+without a conversation message. Keep capture writers stopped until the
+migration succeeds; then start the new API, worker, and scheduler. Mount the
+existing attachment volume read-only in the worker. The OpenAI adapter is
+off by default; intake continues to return `needs_review` with no provider
+calls. To opt in, set `ASSISTANT_AI_ENABLED=true`, `ASSISTANT_OPENAI_API_KEY`,
+`ASSISTANT_OPENAI_EXTRACTION_MODEL` (Responses API with Structured Outputs),
+and `ASSISTANT_OPENAI_TRANSCRIPTION_MODEL` (audio transcriptions with JSON
+output) in the shared stack's secret configuration. Local Compose uses the
+same names with the `MIVERALTA_` prefix instead of `ASSISTANT_`. Inject the
+OpenAI key only into the worker, never into the API, Android, or admin Web UI.
+
+Enabling the adapter allows private text, audio, and bounded earlier turns to
+be sent to OpenAI. Enable only after reviewing provider privacy requirements
+and obtaining authorization for the data being processed. Do not enable it on
+existing private captures as part of a smoke test. New captures use the
+configured worker; old `needs_review` captures are not reprocessed automatically.
+
 The reprocessing command requires the current owner to be an active member. It does not
 change the original capture or replace earlier interpretations.
 

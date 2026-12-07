@@ -1,7 +1,8 @@
 """Member (Android) API. Routes still calling not_implemented() are contract stubs."""
 
+from datetime import datetime
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
@@ -55,8 +56,9 @@ from app.api.v1.security import (
     Limit,
     not_implemented,
 )
+from app.core.clock import utcnow
 from app.core.errors import ApiError, ErrorCode
-from app.domains.capture import attachments
+from app.domains.capture import attachments, conversation
 from app.domains.capture import service as captures
 from app.domains.identity import enrollment, models, sessions
 
@@ -317,7 +319,7 @@ async def retry_capture(
 
 @router.get("/conversations/current", tags=["conversation"], response_model=Conversation)
 async def get_current_conversation(access: MemberContent, db: DbSession) -> Conversation:
-    result = captures.conversation_view(await captures.current_conversation(db, access))
+    result = await conversation.view(db, await captures.current_conversation(db, access))
     await db.commit()
     return result
 
@@ -330,28 +332,48 @@ async def get_current_conversation(access: MemberContent, db: DbSession) -> Conv
 async def list_messages(
     conversation_id: UUID,
     access: MemberContent,
+    db: DbSession,
     cursor: Annotated[str | None, Query(description="Older page (newest first).")] = None,
     after_seq: Annotated[
         int | None, Query(ge=0, description="Catch up: messages with seq > after_seq, ascending.")
     ] = None,
     limit: Limit = 50,
 ) -> Page[Message]:
-    not_implemented()
+    items = await conversation.messages(
+        db, access, conversation_id, decode_cursor(cursor), after_seq, limit
+    )
+    return Page(
+        items=items[:limit],
+        next_cursor=encode_cursor(items[limit - 1].id)
+        if after_seq is None and len(items) > limit
+        else None,
+    )
 
 
 @router.get("/interactions", tags=["conversation"], response_model=Page[Interaction])
 async def list_interactions(
     access: MemberContent,
+    db: DbSession,
     interaction_status: Annotated[InteractionStatus | None, Query(alias="status")] = None,
     cursor: Cursor = None,
     limit: Limit = 50,
 ) -> Page[Interaction]:
-    not_implemented()
+    items = await conversation.interactions(
+        db, access, interaction_status, decode_cursor(cursor), limit
+    )
+    return Page(
+        items=items[:limit],
+        next_cursor=encode_cursor(items[limit - 1].id) if len(items) > limit else None,
+    )
 
 
 @router.get("/interactions/{interaction_id}", tags=["conversation"], response_model=Interaction)
-async def get_interaction(interaction_id: UUID, access: MemberContent) -> Interaction:
-    not_implemented()
+async def get_interaction(
+    interaction_id: UUID, access: MemberContent, db: DbSession
+) -> Interaction:
+    return conversation.interaction_view(
+        await conversation.get_interaction(db, access, interaction_id), utcnow()
+    )
 
 
 @router.post(
@@ -362,8 +384,25 @@ async def resolve_interaction(
     body: ResolveRequest,
     access: MemberContent,
     idempotency_key: IdempotencyKey,
+    db: DbSession,
 ) -> Interaction:
-    not_implemented()
+    async def submit(thread_id: UUID, answer: str, now: datetime) -> UUID:
+        capture, _ = await captures.create(
+            db,
+            access,
+            uuid5(interaction_id, str(idempotency_key)),
+            CaptureCreate(
+                source="chat_text",
+                text=answer,
+                conversation_id=thread_id,
+                client_created_at=now,
+            ),
+        )
+        return capture.id
+
+    result = await conversation.resolve(db, access, interaction_id, idempotency_key, body, submit)
+    await db.commit()
+    return result
 
 
 @router.get("/actions", tags=["actions"], response_model=Page[ActionRecord])

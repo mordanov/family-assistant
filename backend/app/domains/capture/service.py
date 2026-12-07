@@ -11,7 +11,6 @@ from app.api.v1.schemas.assistant import (
     CaptureCreate,
     CaptureOriginal,
     CaptureStatus,
-    Conversation,
     Failure,
 )
 from app.api.v1.schemas.common import Visibility
@@ -20,6 +19,7 @@ from app.core.errors import ApiError, ErrorCode
 from app.core.ids import uuid7
 from app.domains.capture.attachment_models import AttachmentRow
 from app.domains.capture.attachments import attachment_view
+from app.domains.capture.conversation import append, is_superseded
 from app.domains.capture.models import CaptureAttachment, CaptureRow, ConversationRow, ProcessingRun
 from app.domains.identity.content_access import ContentAccess, record_or_404
 from app.domains.identity.models import ROLE_MEMBER, User
@@ -71,10 +71,6 @@ async def current_conversation(db: AsyncSession, access: ContentAccess) -> Conve
         .on_conflict_do_nothing(index_elements=["family_id", "owner_id"])
     )
     return (await db.scalars(query)).one()
-
-
-def conversation_view(row: ConversationRow) -> Conversation:
-    return Conversation(id=row.id, started_at=row.started_at, last_message_at=None, last_seq=0)
 
 
 async def views(db: AsyncSession, access: ContentAccess, rows: list[CaptureRow]) -> list[Capture]:
@@ -206,6 +202,7 @@ async def create(
         CaptureAttachment(attachment_id=attachment_id, capture_id=row.id, position=position)
         for position, attachment_id in enumerate(body.attachment_ids)
     )
+    await append(db, row, "user", row.text or row.url)
     await enqueue_run(db, row, 1, uuid7(), PROCESSING_VERSION)
     return await view(db, access, row), False
 
@@ -256,8 +253,10 @@ async def reprocess(
         if version is not None and existing.version != version:
             raise ApiError(409, ErrorCode.IDEMPOTENCY_KEY_REUSED, "Idempotency key already used")
         return await view(db, access, row)
-    if row.status in ("received", "processing") or (
-        version is None and (row.status != "failed" or not row.failure_retryable)
+    if (
+        row.status in ("received", "processing")
+        or (version is None and (row.status != "failed" or not row.failure_retryable))
+        or await is_superseded(db, row)
     ):
         raise ApiError(409, ErrorCode.CONFLICT, "Capture cannot be retried in its current state")
     latest = (

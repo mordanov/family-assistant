@@ -52,7 +52,14 @@
   assistant-worker:
     image: ${ASSISTANT_IMAGE:?set ASSISTANT_IMAGE to an immutable digest}
     restart: unless-stopped
-    environment: *assistant-env
+    environment:
+      <<: *assistant-env
+      MIVERALTA_AI_ENABLED: ${ASSISTANT_AI_ENABLED:-false}
+      MIVERALTA_OPENAI_API_KEY: ${ASSISTANT_OPENAI_API_KEY:-}
+      MIVERALTA_OPENAI_EXTRACTION_MODEL: ${ASSISTANT_OPENAI_EXTRACTION_MODEL:-}
+      MIVERALTA_OPENAI_TRANSCRIPTION_MODEL: ${ASSISTANT_OPENAI_TRANSCRIPTION_MODEL:-}
+    volumes:
+      - assistant-attachments:/app/data/attachments:ro
     command: ["python", "-m", "scripts.capture_jobs", "worker"]
     depends_on: *assistant-migrated
     mem_limit: 192m
