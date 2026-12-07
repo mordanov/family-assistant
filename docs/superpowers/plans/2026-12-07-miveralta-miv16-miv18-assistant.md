@@ -40,6 +40,7 @@
 - Create: `backend/app/domains/recipes/contracts.py`
 - Create: `backend/tests/fixtures/partners/family-kitchen/v1/recipe-create.json`
 - Create: `backend/tests/fixtures/partners/family-kitchen/v1/recipe-response.json`
+- Create: `backend/tests/fixtures/partners/movie-catalog/v1/safe-add-request.json`
 - Create: `backend/tests/fixtures/partners/movie-catalog/v1/safe-add-response.json`
 - Create: `backend/tests/test_partner_contracts.py`
 
@@ -87,7 +88,7 @@ class NotificationPreferencePatch(ApiModel):
 ```
 
 - [ ] Add validators: weekly recurrence requires unique weekdays 1–7; daily recurrence has no weekdays; a member recipient requires a member UUID; `due_at` and `snooze_until` are timezone-aware.
-- [ ] Define `Ingredient(name: str, quantity: str | None, unit: str | None)`, `KitchenRecipeCreate` with title/description/ingredients/instructions/prep/cook/categories/visibility/source attribution, `KitchenRecipeRef(recipe_id: int, version: int, visibility: Literal["private", "family"], canonical_url: AnyHttpUrl)`, and `MovieSafeAddResult(media_id: UUID, created: bool, canonical_url: AnyHttpUrl)` in `contracts.py`; reuse the existing generic `Page[T]` from `schemas/common.py`. Validate immutable fixture JSON with Pydantic and reject unknown fields.
+- [ ] Define `Ingredient(name: str, quantity: str | None, unit: str | None)`, `KitchenRecipeCreate` with title/description/ingredients/instructions/prep/cook/categories/visibility/source attribution, `KitchenRecipeRef(recipe_id: int, version: int, visibility: Literal["private", "family"], canonical_url: AnyHttpUrl)`, `MovieSafeAddRequest(tmdb_id: int, tmdb_type: Literal["movie", "tv"], category: str, cartoon_subtype: str | None)`, and `MovieSafeAddResult(media_id: UUID, created: bool, canonical_url: AnyHttpUrl)` in `contracts.py`; reuse the existing generic `Page[T]` from `schemas/common.py`. Validate immutable fixture JSON with Pydantic and reject unknown fields.
 - [ ] Add boundary tests for invalid timezone, missing member ID for `recipient_type="member"`, malformed partner response, and exact fixture round-trip.
 - [ ] Run: `cd backend && poetry run pytest -q tests/test_partner_contracts.py`.
 - [ ] Expected: new tests fail until the schemas and fixtures exist, then pass.
