@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import ru.miveralta.assistant.AppViewModel
 import ru.miveralta.assistant.R
+import ru.miveralta.assistant.api.model.KitchenRecipeDetails
 import ru.miveralta.assistant.api.model.RecipeIngredient
 
 internal fun recipeFailureStatus(failureCode: String?): Int? = when (failureCode) {
@@ -38,6 +39,50 @@ internal fun recipeFailureStatus(failureCode: String?): Int? = when (failureCode
 @Composable
 internal fun RecipeFailureNotice(failureCode: String?) {
     recipeFailureStatus(failureCode)?.let { Text(stringResource(it)) }
+}
+
+@Composable
+internal fun KitchenRecipeRefreshNotice(details: KitchenRecipeDetails) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(R.string.recipe_refresh_success, details.reference.version))
+        Text(stringResource(R.string.recipe_current_title, details.recipe.title))
+        Text(stringResource(R.string.recipe_current_visibility, details.reference.visibility))
+        details.recipe.description?.takeIf(String::isNotBlank)?.let {
+            Text(stringResource(R.string.recipe_current_description, it))
+        }
+        Text(
+            stringResource(
+                R.string.recipe_current_ingredients,
+                details.recipe.ingredients.joinToString("\n") { ingredient ->
+                    listOfNotNull(ingredient.quantity, ingredient.unit, ingredient.name)
+                        .joinToString(" ")
+                },
+            ),
+        )
+        Text(
+            stringResource(
+                R.string.recipe_current_instructions,
+                details.recipe.instructions.joinToString("\n"),
+            ),
+        )
+        details.recipe.preparationMinutes?.let {
+            Text(stringResource(R.string.recipe_current_preparation, it))
+        }
+        details.recipe.cookingMinutes?.let {
+            Text(stringResource(R.string.recipe_current_cooking, it))
+        }
+        details.recipe.categories.takeIf { it.isNotEmpty() }?.let {
+            Text(stringResource(R.string.recipe_current_categories, it.joinToString(", ")))
+        }
+        details.recipe.attribution?.takeIf(String::isNotBlank)?.let {
+            Text(stringResource(R.string.recipe_current_attribution, it))
+        }
+    }
+}
+
+@Composable
+internal fun RecipeRefreshFailureNotice() {
+    Text(stringResource(R.string.recipe_refresh_failed))
 }
 
 @Composable
@@ -86,8 +131,10 @@ internal fun RecipeStatusCard(
         item { Text(stringResource(R.string.recipes_drafts), Modifier.padding(horizontal = 16.dp)) }
         items(state.drafts, key = { it.id }) { draft ->
             val savedReference = draft.partnerRecipeId != null && draft.partnerVersion != null
+            val requiresKitchenRefresh = draft.failureCode == "version_conflict"
             val editable = draft.status == "draft" ||
-                (savedReference && (draft.status == "saved" || draft.status == "not_saved"))
+                (savedReference && (draft.status == "saved" ||
+                    (draft.status == "not_saved" && !requiresKitchenRefresh)))
             var title by remember(draft.id, draft.recipe.title) { mutableStateOf(draft.recipe.title) }
             var ingredients by remember(draft.id, draft.recipe.ingredients) {
                 mutableStateOf(draft.recipe.ingredients.joinToString("\n") { it.name })
@@ -107,6 +154,14 @@ internal fun RecipeStatusCard(
                         }
                     }
                     RecipeFailureNotice(draft.failureCode)
+                    state.currentKitchenRecipes[draft.id]?.takeIf {
+                        draft.status == "draft" && it.reference.version == draft.partnerVersion
+                    }?.let { current ->
+                        KitchenRecipeRefreshNotice(current)
+                    }
+                    if (draft.id in state.refreshFailedDrafts) {
+                        RecipeRefreshFailureNotice()
+                    }
                     if (editable) {
                         OutlinedTextField(
                             value = title,
@@ -171,7 +226,26 @@ internal fun RecipeStatusCard(
                         }
                     }
                     if (draft.status == "not_saved") {
-                        OutlinedButton(onClick = {
+                        if (requiresKitchenRefresh && savedReference) {
+                            Button(
+                                enabled = draft.id !in state.refreshingDrafts,
+                                onClick = {
+                                    scope.launch {
+                                        runCatching { viewModel.refreshRecipeDraft(owner, draft.id) }
+                                    }
+                                },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (draft.id in state.refreshingDrafts) {
+                                            R.string.recipe_refreshing_current
+                                        } else {
+                                            R.string.recipe_refresh_current
+                                        },
+                                    ),
+                                )
+                            }
+                        } else OutlinedButton(onClick = {
                             scope.launch { runCatching { viewModel.retryRecipeDraft(owner, draft.id) } }
                         }) {
                             Text(

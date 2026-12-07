@@ -1,5 +1,11 @@
 package ru.miveralta.assistant.ui
 
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -7,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performClick
 import java.util.concurrent.atomic.AtomicReference
+import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -87,5 +94,23 @@ class NotificationsScreenTest {
         composeRule.onNodeWithText(
             "This notification is unavailable or no longer accessible.",
         ).assertIsDisplayed()
+    }
+
+    @Test
+    fun notificationOpenedWhileScreenIsMountedTriggersTargetRefresh() {
+        val owner = UUID.randomUUID()
+        val targetId = UUID.randomUUID()
+        val refreshed = AtomicReference<UUID?>()
+
+        composeRule.setContent {
+            var currentTarget by remember { mutableStateOf<UUID?>(null) }
+            NotificationRefreshEffect(owner, currentTarget) { _, notificationId ->
+                if (notificationId != null) refreshed.set(notificationId)
+            }
+            Button(onClick = { currentTarget = targetId }) { Text("Open notification") }
+        }
+
+        composeRule.onNodeWithText("Open notification").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { refreshed.get() == targetId }
     }
 }

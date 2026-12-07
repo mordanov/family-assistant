@@ -4,7 +4,7 @@ from uuid import UUID
 from pydantic import AnyHttpUrl
 
 from app.api.v1.schemas.common import ApiModel
-from app.domains.recipes.contracts import KitchenRecipeCreate
+from app.domains.recipes.contracts import KitchenRecipeCreate, KitchenRecipeDetails
 
 
 class RecipeDraftView(ApiModel):
@@ -19,3 +19,8 @@ class RecipeDraftView(ApiModel):
     partner_version: int | None
     partner_canonical_url: AnyHttpUrl | None
     failure_code: str | None
+
+
+class RecipeRefreshView(ApiModel):
+    draft: RecipeDraftView
+    current_recipe: KitchenRecipeDetails

@@ -2093,6 +2093,23 @@
         "title": "KitchenRecipeCreate",
         "type": "object"
       },
+      "KitchenRecipeDetails": {
+        "additionalProperties": false,
+        "properties": {
+          "recipe": {
+            "$ref": "#/components/schemas/KitchenRecipeCreate"
+          },
+          "reference": {
+            "$ref": "#/components/schemas/KitchenRecipeRef"
+          }
+        },
+        "required": [
+          "reference",
+          "recipe"
+        ],
+        "title": "KitchenRecipeDetails",
+        "type": "object"
+      },
       "KitchenRecipeRef": {
         "additionalProperties": false,
         "properties": {
@@ -3292,6 +3309,23 @@
           "failure_code"
         ],
         "title": "RecipeDraftView",
+        "type": "object"
+      },
+      "RecipeRefreshView": {
+        "additionalProperties": false,
+        "properties": {
+          "current_recipe": {
+            "$ref": "#/components/schemas/KitchenRecipeDetails"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/RecipeDraftView"
+          }
+        },
+        "required": [
+          "draft",
+          "current_recipe"
+        ],
+        "title": "RecipeRefreshView",
         "type": "object"
       },
       "RecordRef": {
@@ -12797,6 +12831,134 @@
           }
         ],
         "summary": "Confirm Recipe Draft",
+        "tags": [
+          "recipes"
+        ]
+      }
+    },
+    "/api/v1/recipe-drafts/{draft_id}/refresh": {
+      "post": {
+        "operationId": "refresh_recipe_draft_api_v1_recipe_drafts__draft_id__refresh_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Draft Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecipeRefreshView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "DeviceBearer": []
+          }
+        ],
+        "summary": "Refresh Recipe Draft",
         "tags": [
           "recipes"
         ]

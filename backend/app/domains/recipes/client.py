@@ -4,7 +4,11 @@ from uuid import UUID
 import httpx
 
 from app.api.v1.schemas.common import Page
-from app.domains.recipes.contracts import KitchenRecipeCreate, KitchenRecipeRef
+from app.domains.recipes.contracts import (
+    KitchenRecipeCreate,
+    KitchenRecipeDetails,
+    KitchenRecipeRef,
+)
 
 API_PREFIX = "/api/integrations/miveralta/v1/recipes"
 
@@ -36,6 +40,10 @@ class KitchenClient(Protocol):
         version: int,
         payload: KitchenRecipeCreate,
     ) -> KitchenRecipeRef: ...
+
+    async def get_recipe(
+        self, family_id: UUID, member_id: UUID, recipe_id: int
+    ) -> KitchenRecipeDetails: ...
 
 
 class FamilyKitchenClient:
@@ -99,6 +107,29 @@ class FamilyKitchenClient:
             json=payload.model_dump(mode="json"),
         )
         return self._recipe_ref(response)
+
+    async def get_recipe(
+        self, family_id: UUID, member_id: UUID, recipe_id: int
+    ) -> KitchenRecipeDetails:
+        response = await self._request(
+            "GET",
+            f"{self.base_url}{API_PREFIX}/{recipe_id}",
+            headers=self._headers(family_id, member_id),
+        )
+        try:
+            data = response.json()
+            fields = set(KitchenRecipeRef.model_fields) | set(KitchenRecipeCreate.model_fields)
+            if not isinstance(data, dict) or set(data).difference(fields):
+                raise ValueError("unknown Kitchen recipe detail fields")
+            reference = KitchenRecipeRef.model_validate(
+                {field: data[field] for field in KitchenRecipeRef.model_fields if field in data}
+            )
+            recipe = KitchenRecipeCreate.model_validate(
+                {field: data[field] for field in KitchenRecipeCreate.model_fields if field in data}
+            )
+            return KitchenRecipeDetails(reference=reference, recipe=recipe)
+        except (ValueError, TypeError):
+            raise KitchenClientError("invalid_response") from None
 
     async def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
         try:

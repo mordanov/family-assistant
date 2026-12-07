@@ -58,6 +58,7 @@ import ru.miveralta.assistant.api.model.ReminderAction
 import ru.miveralta.assistant.api.model.RecipeDraft
 import ru.miveralta.assistant.api.model.RecipePayload
 import ru.miveralta.assistant.api.model.KitchenRecipeRef
+import ru.miveralta.assistant.api.model.RecipeRefreshResult
 import ru.miveralta.assistant.api.model.ShoppingItem
 import ru.miveralta.assistant.api.model.ShoppingItemCreate
 import ru.miveralta.assistant.api.model.ShoppingItemPatch
@@ -207,6 +208,8 @@ interface AuthApi {
         throw UnsupportedOperationException("confirmRecipeDraft is not configured")
     suspend fun retryRecipeDraft(accessToken: String, draftId: UUID): RecipeDraft =
         throw UnsupportedOperationException("retryRecipeDraft is not configured")
+    suspend fun refreshRecipeDraft(accessToken: String, draftId: UUID): RecipeRefreshResult =
+        throw UnsupportedOperationException("refreshRecipeDraft is not configured")
     suspend fun searchRecipes(
         accessToken: String,
         query: String,
@@ -552,6 +555,12 @@ private interface AuthService {
         @Path("draftId") draftId: String,
     ): RecipeDraft
 
+    @POST("api/v1/recipe-drafts/{draftId}/refresh")
+    suspend fun refreshRecipeDraft(
+        @Header("Authorization") bearer: String,
+        @Path("draftId") draftId: String,
+    ): RecipeRefreshResult
+
     @GET("api/v1/recipes/search")
     suspend fun searchRecipes(
         @Header("Authorization") bearer: String,
@@ -811,6 +820,9 @@ class RetrofitAuthApi(baseUrl: String, httpClient: OkHttpClient = OkHttpClient()
 
     override suspend fun retryRecipeDraft(accessToken: String, draftId: UUID) =
         call { service.retryRecipeDraft(bearer(accessToken), draftId.toString()) }
+
+    override suspend fun refreshRecipeDraft(accessToken: String, draftId: UUID) =
+        call { service.refreshRecipeDraft(bearer(accessToken), draftId.toString()) }
 
     override suspend fun searchRecipes(
         accessToken: String,

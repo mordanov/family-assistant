@@ -145,6 +145,15 @@ internal fun NotificationTargetNotice(status: NotificationTargetStatus) {
 }
 
 @Composable
+internal fun NotificationRefreshEffect(
+    owner: java.util.UUID,
+    notificationId: java.util.UUID?,
+    refresh: (java.util.UUID, java.util.UUID?) -> Unit,
+) {
+    LaunchedEffect(owner, notificationId) { refresh(owner, notificationId) }
+}
+
+@Composable
 internal fun NotificationsScreen(
     owner: java.util.UUID,
     viewModel: AppViewModel,
@@ -159,7 +168,10 @@ internal fun NotificationsScreen(
             context,
             Manifest.permission.POST_NOTIFICATIONS,
         ) == PackageManager.PERMISSION_GRANTED
-    LaunchedEffect(owner) { viewModel.refreshNotifications(owner) }
+    val notificationId by viewModel.notificationId.collectAsState()
+    NotificationRefreshEffect(owner, notificationId) { targetOwner, targetId ->
+        viewModel.refreshNotifications(targetOwner, targetId)
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),

@@ -49,3 +49,15 @@ data class KitchenRecipeRef(
     val visibility: String,
     val canonicalUrl: String,
 )
+
+@Serializable
+data class KitchenRecipeDetails(
+    val reference: KitchenRecipeRef,
+    val recipe: RecipePayload,
+)
+
+@Serializable
+data class RecipeRefreshResult(
+    val draft: RecipeDraft,
+    val currentRecipe: KitchenRecipeDetails,
+)

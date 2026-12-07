@@ -59,7 +59,7 @@ from app.api.v1.schemas.member import (
     RefreshRequest,
     UserSummary,
 )
-from app.api.v1.schemas.recipes import RecipeDraftView
+from app.api.v1.schemas.recipes import RecipeDraftView, RecipeRefreshView
 from app.api.v1.schemas.shopping import (
     ShoppingItem,
     ShoppingItemCreate,
@@ -850,6 +850,29 @@ async def confirm_recipe_draft(draft_id: UUID, access: MemberContent, db: DbSess
     )
     await db.commit()
     return conversation.interaction_view(interaction, now)
+
+
+@router.post(
+    "/recipe-drafts/{draft_id}/refresh",
+    tags=["recipes"],
+    response_model=RecipeRefreshView,
+)
+async def refresh_recipe_draft(
+    draft_id: UUID,
+    access: MemberContent,
+    db: DbSession,
+    request: Request,
+    settings: AppSettings,
+) -> RecipeRefreshView:
+    async with _kitchen_client(request, settings) as client:
+        try:
+            draft, current_recipe = await recipe_service.refresh_saved_draft(
+                db, access, draft_id, client=client
+            )
+        except KitchenClientError:
+            raise ApiError(503, ErrorCode.UNAVAILABLE, "Family Kitchen is unavailable") from None
+    await db.commit()
+    return RecipeRefreshView(draft=draft, current_recipe=current_recipe)
 
 
 @router.post("/recipe-drafts/{draft_id}/retry", tags=["recipes"], response_model=RecipeDraftView)

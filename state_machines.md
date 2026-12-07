@@ -121,8 +121,10 @@
 - Editing an incomplete/unconfirmed draft keeps it draft; exact confirmation freezes the complete payload and selected visibility.
 - Owner editing a saved recipe reopens its private draft while retaining the Kitchen recipe ID/version; the exact confirmation names that target/version.
 - Successful Kitchen create or version-matched edit → saved with the returned ID/version/URL.
-- Missing Kitchen configuration, network failure or rejected/stale edit → not_saved, retaining the exact private payload and prior Kitchen reference for retry.
-- Create retry reuses its stable idempotency key and payload; edit uses the retained Kitchen version, and changing a confirmed payload conflicts rather than mutating the original request.
+- Missing Kitchen configuration, network failure or rejected edit → not_saved, retaining the exact private payload and prior Kitchen reference for retry.
+- A stale-version edit → not_saved and blocks retry/edit until the owner explicitly requests a current Kitchen refresh. Successful refresh updates the reference version, retains the pending private payload, clears the old confirmation and returns the fetched Kitchen details; unavailable or unauthorized refresh leaves the draft and prior reference unchanged.
+- The refreshed draft can only be sent through a new exact confirmation bound to the returned version; PATCH still uses `If-Match`, so a later concurrent update cannot be overwritten silently.
+- Create retry reuses its stable idempotency key and payload; changing a confirmed payload conflicts rather than mutating the original request.
 **Source:** `backend/app/domains/recipes/{fetch,service,client,models}.py`; `backend/app/domains/capture/actions.py`; `backend/app/api/v1/member.py`.
 
 ## Android enrollment
@@ -196,6 +198,6 @@
 - Permission denial registers a null token and leaves capture/chat usable; a granted permission registers the FCM token only when Firebase is configured.
 - An opaque `miveralta://notification/{id}` link opens the authenticated, ID-filtered notification history view; the app does not trust a reminder title or ID as authorization.
 - Opening Recipes loads only the current owner's drafts; editing an unconfirmed draft remains local/private until save, and confirmation creates an Inbox action.
-- Retrying a `not_saved` draft refreshes its Kitchen reference/status; search results are returned by the scoped Kitchen API.
+- Retrying a `not_saved` draft refreshes its Kitchen reference/status; an explicit stale-edit refresh displays current Kitchen details beside the preserved draft and requires a fresh exact confirmation before PATCH. Search results are returned by the scoped Kitchen API.
 - Owner change cancels reads and clears notification/recipe state.
 **Source:** `android/app/src/main/java/ru/miveralta/assistant/{AppViewModel.kt,notifications/PushService.kt,ui/NotificationsScreen.kt,ui/RecipeStatusCard.kt}`.

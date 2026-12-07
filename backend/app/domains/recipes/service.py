@@ -12,7 +12,11 @@ from app.core.ids import uuid7
 from app.domains.capture.models import CaptureRow
 from app.domains.identity.content_access import ContentAccess
 from app.domains.recipes.client import KitchenClient, KitchenClientError
-from app.domains.recipes.contracts import KitchenRecipeCreate, KitchenRecipeRef
+from app.domains.recipes.contracts import (
+    KitchenRecipeCreate,
+    KitchenRecipeDetails,
+    KitchenRecipeRef,
+)
 from app.domains.recipes.models import RecipeDraftRow
 
 
@@ -112,6 +116,8 @@ async def update_draft(
     payload: KitchenRecipeCreate,
 ) -> RecipeDraftView:
     row = await _owned_row(db, access, draft_id, lock=True)
+    if row.status == "not_saved" and row.failure_code == "version_conflict":
+        raise ApiError(409, ErrorCode.CONFLICT, "Refresh the Kitchen recipe before editing")
     is_saved_edit = row.status in {"saved", "not_saved"} and (
         row.partner_recipe_id is not None and row.partner_version is not None
     )
@@ -289,6 +295,8 @@ async def retry_draft(
     client: KitchenClient | None,
 ) -> RecipeDraftView:
     row = await _owned_row(db, access, draft_id, lock=True)
+    if row.failure_code == "version_conflict":
+        raise ApiError(409, ErrorCode.CONFLICT, "Refresh the Kitchen recipe before retrying")
     if row.status != "not_saved" or row.confirmed_payload is None:
         raise ApiError(409, ErrorCode.CONFLICT, "Recipe draft is not retryable")
     payload = KitchenRecipeCreate.model_validate(row.confirmed_payload)
@@ -303,6 +311,39 @@ async def retry_draft(
             client=client,
         )
     return await save_draft(db, access, draft_id, payload, client=client)
+
+
+async def refresh_saved_draft(
+    db: AsyncSession,
+    access: ContentAccess,
+    draft_id: UUID,
+    *,
+    client: KitchenClient | None,
+) -> tuple[RecipeDraftView, KitchenRecipeDetails]:
+    row = await _owned_row(db, access, draft_id, lock=True)
+    if (
+        row.status != "not_saved"
+        or row.failure_code != "version_conflict"
+        or row.confirmed_payload is None
+        or row.partner_recipe_id is None
+        or row.partner_version is None
+        or row.normalized_draft.get("payload") != row.confirmed_payload
+    ):
+        raise ApiError(409, ErrorCode.CONFLICT, "Recipe draft has no stale edit to refresh")
+    if client is None:
+        raise KitchenClientError("kitchen_not_configured")
+    details = await client.get_recipe(access.family_id, access.member_id, row.partner_recipe_id)
+    if details.reference.recipe_id != row.partner_recipe_id:
+        raise KitchenClientError("invalid_response")
+
+    row.partner_version = details.reference.version
+    row.partner_canonical_url = str(details.reference.canonical_url)
+    row.status = "draft"
+    row.confirmed_payload = None
+    row.failure_code = None
+    row.idempotency_key = uuid7()
+    await db.flush()
+    return _view(row), details
 
 
 async def search_recipes(

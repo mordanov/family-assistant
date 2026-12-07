@@ -54,6 +54,8 @@ class ContractFixturesTest {
         "NotificationHistoryItem" to NotificationHistoryItem.serializer(),
         "RecipeDraftView" to RecipeDraft.serializer(),
         "KitchenRecipeRef" to KitchenRecipeRef.serializer(),
+        "KitchenRecipeDetails" to KitchenRecipeDetails.serializer(),
+        "RecipeRefreshView" to RecipeRefreshResult.serializer(),
     )
 
     private val fixtures: List<File> =

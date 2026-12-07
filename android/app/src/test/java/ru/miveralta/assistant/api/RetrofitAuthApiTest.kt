@@ -144,6 +144,36 @@ class RetrofitAuthApiTest {
     }
 
     @Test
+    fun recipeRefreshReturnsCurrentKitchenDetailsFromTheOwnerScopedRoute() = runBlocking {
+        val draftId = UUID.randomUUID()
+        server.enqueue(
+            MockResponse().setBody(
+                """{"draft":{"id":"$draftId","recipe":{"title":"My private edit",
+                   "ingredients":[{"name":"my ingredient"}],"instructions":["my step"],
+                   "visibility":"private"},"title":"My private edit","source_url":null,
+                   "visibility":"private","status":"draft","missing_fields":[],
+                   "partner_recipe_id":91,"partner_version":5,
+                   "partner_canonical_url":"https://kitchen.example/recipes/91","failure_code":null},
+                   "current_recipe":{"reference":{"recipe_id":91,"version":5,"visibility":"family",
+                   "canonical_url":"https://kitchen.example/recipes/91"},
+                   "recipe":{"title":"Another member's update",
+                   "ingredients":[{"name":"updated ingredient"}],
+                   "instructions":["updated step"],"visibility":"family"}}}""".trimIndent(),
+            ),
+        )
+
+        val result = api.refreshRecipeDraft("access", draftId)
+
+        assertEquals(5, result.draft.partnerVersion)
+        assertEquals("My private edit", result.draft.recipe.title)
+        assertEquals("Another member's update", result.currentRecipe.recipe.title)
+        assertEquals("updated ingredient", result.currentRecipe.recipe.ingredients.single().name)
+        val request = server.takeRequest()
+        assertEquals("/api/v1/recipe-drafts/$draftId/refresh", request.path)
+        assertEquals("Bearer access", request.getHeader("Authorization"))
+    }
+
+    @Test
     fun captureTransportUsesTheServerMultipartFieldsAndDecodesRedactedHistory() = runBlocking {
         val key = UUID.randomUUID().toString()
         server.enqueue(MockResponse().setResponseCode(201).setBody("""

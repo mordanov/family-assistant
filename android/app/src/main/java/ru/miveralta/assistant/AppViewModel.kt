@@ -31,6 +31,7 @@ import ru.miveralta.assistant.api.model.PushDeviceRegistration
 import ru.miveralta.assistant.api.model.Reminder
 import ru.miveralta.assistant.api.model.ReminderAction
 import ru.miveralta.assistant.api.model.RecipeDraft
+import ru.miveralta.assistant.api.model.KitchenRecipeDetails
 import ru.miveralta.assistant.api.model.RecipePayload
 import ru.miveralta.assistant.api.model.FamilyMember
 import ru.miveralta.assistant.api.model.Idea
@@ -124,6 +125,9 @@ internal fun notificationTargetStatus(
 internal data class RecipeUiState(
     val owner: UUID? = null,
     val drafts: List<RecipeDraft> = emptyList(),
+    val currentKitchenRecipes: Map<UUID, KitchenRecipeDetails> = emptyMap(),
+    val refreshFailedDrafts: Set<UUID> = emptySet(),
+    val refreshingDrafts: Set<UUID> = emptySet(),
     val query: String = "",
     val results: List<KitchenRecipeRef> = emptyList(),
     val loading: Boolean = false,
@@ -757,6 +761,45 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (session.value?.me?.device?.id != owner) return
         sessions.authorized(owner) { api.retryRecipeDraft(it, draftId) }
         if (session.value?.me?.device?.id == owner) refreshRecipes(owner)
+    }
+
+    internal suspend fun refreshRecipeDraft(owner: UUID, draftId: UUID) {
+        if (session.value?.me?.device?.id != owner) return
+        val current = _recipes.value
+        if (current.owner != owner || draftId in current.refreshingDrafts) return
+        _recipes.value = current.copy(
+            refreshingDrafts = current.refreshingDrafts + draftId,
+            refreshFailedDrafts = current.refreshFailedDrafts - draftId,
+        )
+        try {
+            val result = sessions.authorized(owner) { api.refreshRecipeDraft(it, draftId) }
+            if (session.value?.me?.device?.id == owner && _recipes.value.owner == owner) {
+                val refreshed = _recipes.value
+                _recipes.value = refreshed.copy(
+                    drafts = refreshed.drafts.map { if (it.id == draftId) result.draft else it },
+                    currentKitchenRecipes = refreshed.currentKitchenRecipes + (
+                        draftId to result.currentRecipe
+                    ),
+                    refreshFailedDrafts = refreshed.refreshFailedDrafts - draftId,
+                    error = null,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (session.value?.me?.device?.id == owner && _recipes.value.owner == owner) {
+                _recipes.value = _recipes.value.copy(
+                    refreshFailedDrafts = _recipes.value.refreshFailedDrafts + draftId,
+                )
+            }
+            throw e
+        } finally {
+            if (session.value?.me?.device?.id == owner && _recipes.value.owner == owner) {
+                _recipes.value = _recipes.value.copy(
+                    refreshingDrafts = _recipes.value.refreshingDrafts - draftId,
+                )
+            }
+        }
     }
 
     internal fun refreshConversation(owner: UUID) {

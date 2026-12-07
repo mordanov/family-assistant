@@ -32,6 +32,11 @@ class KitchenRecipeRef(ApiModel):
     canonical_url: AnyHttpUrl
 
 
+class KitchenRecipeDetails(ApiModel):
+    reference: KitchenRecipeRef
+    recipe: KitchenRecipeCreate
+
+
 KitchenRecipePage = Page[KitchenRecipeRef]
 
 
