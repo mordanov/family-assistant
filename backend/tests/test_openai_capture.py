@@ -59,12 +59,14 @@ async def test_openai_transcription_and_structured_outputs_use_separate_contract
         body = json.loads(request.content)
         assert body["store"] is False
         assert body["model"] == "synthetic-extraction"
+        assert body["instructions"].startswith("assistant-extraction-v4\n")
         assert "tools" not in body
         schema = body["text"]["format"]
         assert schema["strict"] is True
         assert schema["schema"]["additionalProperties"] is False
         proposal = schema["schema"]["$defs"]["ProposedIntent"]
         assert set(proposal["required"]) == set(proposal["properties"])
+        assert set(schema["schema"]["required"]) == set(schema["schema"]["properties"])
         return httpx.Response(
             200,
             json={

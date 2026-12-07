@@ -1,11 +1,15 @@
 package ru.miveralta.assistant.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -19,8 +23,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDrawerState
-import androidx.compose.material3.DrawerValue
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,49 +39,58 @@ import ru.miveralta.assistant.AppViewModel
 import ru.miveralta.assistant.R
 import ru.miveralta.assistant.api.model.Me
 
+internal enum class HomeDestination {
+    CHAT,
+    HISTORY,
+    INBOX,
+    SEARCH,
+    IDEAS,
+    TRIPS,
+    TASKS,
+    SHOPPING,
+    RECIPES,
+    MOVIES,
+    CALENDAR,
+    NOTIFICATIONS,
+    PROFILE,
+    SETTINGS,
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun HomeScreen(me: Me, viewModel: AppViewModel, onLogout: () -> Unit) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val incomingShare by viewModel.incomingShare.collectAsState()
+    var destination by remember { mutableStateOf(HomeDestination.CHAT) }
     var confirmLogout by remember { mutableStateOf(false) }
-    var history by remember { mutableStateOf(false) }
+
+    LaunchedEffect(incomingShare?.owner) {
+        if (incomingShare?.owner == me.device.id) destination = HomeDestination.CHAT
+    }
 
     ModalNavigationDrawer(
         drawerState = drawer,
         drawerContent = {
-            ModalDrawerSheet {
-                Column(Modifier.padding(16.dp)) {
-                    Text(me.user.displayName, style = MaterialTheme.typography.titleMedium)
-                    Text(me.family.name, style = MaterialTheme.typography.bodyMedium)
-                }
-                HorizontalDivider()
-                NavigationDrawerItem(
-                    label = { Text(stringResource(if (history) R.string.app_name else R.string.capture_history)) },
-                    selected = false,
-                    onClick = {
-                        history = !history
-                        scope.launch { drawer.close() }
-                    },
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                )
-                NavigationDrawerItem(
-                    label = { Text(stringResource(R.string.action_sign_out)) },
-                    icon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null) },
-                    selected = false,
-                    onClick = {
-                        scope.launch { drawer.close() }
-                        confirmLogout = true
-                    },
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                )
-            }
+            HomeDrawer(
+                selected = destination,
+                displayName = me.user.displayName,
+                familyName = me.family.name,
+                onSelect = { next ->
+                    destination = next
+                    scope.launch { drawer.close() }
+                },
+                onSignOut = {
+                    scope.launch { drawer.close() }
+                    confirmLogout = true
+                },
+            )
         },
     ) {
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text(stringResource(if (history) R.string.capture_history else R.string.app_name)) },
+                    title = { Text(stringResource(destination.label())) },
                     navigationIcon = {
                         IconButton(onClick = { scope.launch { drawer.open() } }) {
                             Icon(Icons.Filled.Menu, contentDescription = stringResource(R.string.action_open_menu))
@@ -85,7 +99,14 @@ internal fun HomeScreen(me: Me, viewModel: AppViewModel, onLogout: () -> Unit) {
                 )
             },
         ) { padding ->
-            CaptureScreen(me.device.id, viewModel, history, Modifier.padding(padding))
+            when (destination) {
+                HomeDestination.CHAT -> ChatScreen(me.device.id, viewModel, Modifier.padding(padding))
+                HomeDestination.HISTORY ->
+                    CaptureScreen(me.device.id, viewModel, history = true, Modifier.padding(padding))
+                HomeDestination.INBOX -> InboxScreen(me.device.id, viewModel, Modifier.padding(padding))
+                HomeDestination.SEARCH -> SearchScreen(me.device.id, viewModel, Modifier.padding(padding))
+                else -> UnavailableScreen(destination, Modifier.padding(padding))
+            }
         }
     }
 
@@ -101,8 +122,73 @@ internal fun HomeScreen(me: Me, viewModel: AppViewModel, onLogout: () -> Unit) {
                 }) { Text(stringResource(R.string.action_sign_out)) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmLogout = false }) { Text(stringResource(R.string.action_cancel)) }
+                TextButton(onClick = { confirmLogout = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             },
         )
     }
+}
+
+@Composable
+internal fun HomeDrawer(
+    selected: HomeDestination,
+    displayName: String,
+    familyName: String,
+    onSelect: (HomeDestination) -> Unit,
+    onSignOut: () -> Unit,
+) {
+    ModalDrawerSheet {
+        Column(
+            Modifier.fillMaxHeight()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 16.dp),
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Text(displayName, style = MaterialTheme.typography.titleMedium)
+                Text(familyName, style = MaterialTheme.typography.bodyMedium)
+            }
+            HorizontalDivider()
+            HomeDestination.entries.forEach { destination ->
+                NavigationDrawerItem(
+                    label = { Text(stringResource(destination.label())) },
+                    selected = selected == destination,
+                    onClick = { onSelect(destination) },
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+            }
+            NavigationDrawerItem(
+                label = { Text(stringResource(R.string.action_sign_out)) },
+                icon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null) },
+                selected = false,
+                onClick = onSignOut,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun UnavailableScreen(destination: HomeDestination, modifier: Modifier) {
+    Column(modifier.padding(16.dp)) {
+        Text(stringResource(destination.label()), style = MaterialTheme.typography.titleLarge)
+        Text(stringResource(R.string.destination_unavailable))
+    }
+}
+
+internal fun HomeDestination.label() = when (this) {
+    HomeDestination.CHAT -> R.string.chat_title
+    HomeDestination.HISTORY -> R.string.capture_history
+    HomeDestination.INBOX -> R.string.destination_inbox
+    HomeDestination.SEARCH -> R.string.destination_search
+    HomeDestination.IDEAS -> R.string.destination_ideas
+    HomeDestination.TRIPS -> R.string.destination_trips
+    HomeDestination.TASKS -> R.string.destination_tasks
+    HomeDestination.SHOPPING -> R.string.destination_shopping
+    HomeDestination.RECIPES -> R.string.destination_recipes
+    HomeDestination.MOVIES -> R.string.destination_movies
+    HomeDestination.CALENDAR -> R.string.destination_calendar
+    HomeDestination.NOTIFICATIONS -> R.string.destination_notifications
+    HomeDestination.PROFILE -> R.string.destination_profile
+    HomeDestination.SETTINGS -> R.string.destination_settings
 }

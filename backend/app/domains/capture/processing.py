@@ -3,7 +3,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 from uuid import UUID
 
 from sqlalchemy import select
@@ -24,6 +24,7 @@ from app.domains.identity.content_access import ContentAccess
 from app.domains.identity.models import Family
 from app.domains.jobs import queue
 from app.domains.jobs.models import Job
+from app.domains.knowledge.relationships import expire_superseded, persist_extraction
 from app.infrastructure.db import Database
 
 logger = logging.getLogger("miveralta.capture.processing")
@@ -49,7 +50,11 @@ class ProcessingResult:
     share_request: actions.ShareRequest | None = None
 
 
-Processor = Callable[[CaptureWork], Awaitable[ProcessingResult]]
+class ProcessorProtocol(Protocol):
+    def __call__(self, work: CaptureWork) -> Awaitable[ProcessingResult]: ...
+
+
+Processor = Callable[[CaptureWork], Awaitable[ProcessingResult]] | ProcessorProtocol
 
 
 async def intake(_: CaptureWork) -> ProcessingResult:
@@ -183,8 +188,11 @@ async def _project(
                 result, reply = _superseded_result(), None
             else:
                 await conversation.cancel_superseded_prompts(db, capture, reply.supersedes_seq)
+                if reply.supersedes_seq is not None:
+                    await expire_superseded(db, capture, reply.supersedes_seq, now)
         run.status = capture.status = result.status
         db.add(Interpretation(run_id=run.id, result=result.interpretation))
+        await persist_extraction(db, capture, result.interpretation)
         if result.transcript is not None:
             capture.transcript = result.transcript
         if reply is not None:

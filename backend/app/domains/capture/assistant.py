@@ -111,6 +111,16 @@ class Assistant:
             work.timezone,
         )
         extracted = await self.provider.extract(turn)
+        known_user_sequences = {message.seq for message in recent if message.role == "user"}
+        extracted = extracted.model_copy(
+            update={
+                "references": [
+                    candidate
+                    for candidate in extracted.references
+                    if candidate.target_seq in known_user_sequences
+                ]
+            }
+        )
         result, error = _checked_reply(turn, extracted)
         temporal: list[Resolution | None] = []
         if error is None and extracted.mode == "propose":

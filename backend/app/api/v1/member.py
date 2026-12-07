@@ -1,9 +1,10 @@
 """Member (Android) API. Routes still calling not_implemented() are contract stubs."""
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID, uuid5
 
+import httpx
 from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
@@ -34,7 +35,11 @@ from app.api.v1.schemas.assistant import (
     Interaction,
     InteractionStatus,
     Message,
+    RelationshipResolveRequest,
+    RelationshipSuggestion,
     ResolveRequest,
+    SearchHit,
+    SearchRequest,
 )
 from app.api.v1.schemas.common import ERROR_RESPONSES, Page
 from app.api.v1.schemas.member import (
@@ -61,8 +66,93 @@ from app.core.errors import ApiError, ErrorCode
 from app.domains.capture import actions, attachments, conversation
 from app.domains.capture import service as captures
 from app.domains.identity import enrollment, models, sessions
+from app.domains.knowledge import embeddings as knowledge_embeddings
+from app.domains.knowledge import relationships as knowledge_relationships
+from app.domains.knowledge import search as knowledge_search
+from app.infrastructure.openai_capture import OpenAIEmbedding
 
 router = APIRouter(prefix="/api/v1", responses=ERROR_RESPONSES)
+
+# --- Knowledge search ------------------------------------------------------------------------
+
+
+@router.get("/search", tags=["search"], response_model=Page[SearchHit])
+async def search(
+    request: Annotated[SearchRequest, Query()],
+    access: MemberContent,
+    db: DbSession,
+    settings: AppSettings,
+) -> Page[SearchHit]:
+    if not settings.embeddings_enabled:
+        return await knowledge_search.search_captures(db, access, request)
+    key = settings.openai_api_key
+    model = settings.openai_embedding_model
+    assert key and model
+    async with httpx.AsyncClient(
+        base_url="https://api.openai.com/v1/",
+        timeout=35,
+        trust_env=False,
+    ) as client:
+        provider = OpenAIEmbedding(client, key.get_secret_value(), model)
+        return await knowledge_search.search_captures(db, access, request, provider, model)
+
+
+@router.get(
+    "/knowledge/relationships",
+    tags=["search"],
+    response_model=Page[RelationshipSuggestion],
+)
+async def list_relationship_suggestions(
+    access: MemberContent,
+    db: DbSession,
+    status_filter: Annotated[
+        Literal["pending", "accepted", "rejected", "expired"] | None,
+        Query(alias="status"),
+    ] = "pending",
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    cursor: Cursor = None,
+) -> Page[RelationshipSuggestion]:
+    items = await knowledge_relationships.list_suggestions(
+        db, access, status=status_filter, limit=limit + 1, cursor=decode_cursor(cursor)
+    )
+    has_more = len(items) > limit
+    items = items[:limit]
+    return Page(
+        items=items,
+        next_cursor=encode_cursor(items[-1].id) if has_more and items else None,
+    )
+
+
+@router.post(
+    "/knowledge/relationships/{relationship_id}/resolve",
+    tags=["search"],
+    response_model=RelationshipSuggestion,
+)
+async def resolve_relationship_suggestion(
+    relationship_id: UUID,
+    body: RelationshipResolveRequest,
+    access: MemberContent,
+    db: DbSession,
+) -> RelationshipSuggestion:
+    suggestion = await knowledge_relationships.resolve(db, access, relationship_id, body.decision)
+    await db.commit()
+    return suggestion
+
+
+@router.post(
+    "/knowledge/relationships/{relationship_id}/undo",
+    tags=["search"],
+    response_model=RelationshipSuggestion,
+)
+async def undo_relationship_suggestion(
+    relationship_id: UUID,
+    access: MemberContent,
+    db: DbSession,
+) -> RelationshipSuggestion:
+    suggestion = await knowledge_relationships.undo(db, access, relationship_id)
+    await db.commit()
+    return suggestion
+
 
 # --- Enrollment and device sessions ---------------------------------------------------------
 
@@ -280,11 +370,26 @@ async def list_captures(
 async def create_capture(
     body: CaptureCreate,
     access: MemberContent,
+    settings: AppSettings,
     idempotency_key: IdempotencyKey,
     db: DbSession,
     response: Response,
 ) -> Capture:
     capture, replay = await captures.create(db, access, idempotency_key, body)
+    if (
+        not replay
+        and settings.embeddings_enabled
+        and (capture.original.text or capture.original.url)
+        and settings.openai_embedding_model is not None
+    ):
+        await knowledge_embeddings.enqueue_capture_index(
+            db,
+            capture.id,
+            access.family_id,
+            access.member_id,
+            capture.updated_at,
+            settings.openai_embedding_model,
+        )
     await db.commit()
     if replay:
         response.status_code = status.HTTP_200_OK
@@ -300,6 +405,9 @@ async def get_capture(capture_id: UUID, access: MemberContent, db: DbSession) ->
 async def update_capture(
     capture_id: UUID, body: CapturePatch, access: MemberContent, db: DbSession
 ) -> Capture:
+    current = await captures.get(db, access, capture_id, owner_only=True)
+    if current.visibility != body.visibility:
+        await knowledge_embeddings.invalidate_capture(db, capture_id)
     capture = await captures.set_visibility(db, access, capture_id, body.visibility)
     await db.commit()
     return capture

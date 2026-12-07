@@ -29,6 +29,7 @@ class ContractFixturesTest {
         "CaptureCreate" to CaptureCreate.serializer(),
         "Capture" to Capture.serializer(),
         "CapturePatch" to CapturePatch.serializer(),
+        "SearchHit" to SearchHit.serializer(),
         "Conversation" to Conversation.serializer(),
         "Message" to Message.serializer(),
         "ActionResult" to ActionResult.serializer(),

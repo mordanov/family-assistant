@@ -9,6 +9,7 @@ from app.domains.capture import attachment_models as _attachment_models  # noqa:
 from app.domains.capture import models as _capture_models  # noqa: F401
 from app.domains.identity import models as _identity_models  # noqa: F401
 from app.domains.jobs import models as _jobs_models  # noqa: F401
+from app.domains.knowledge import models as _knowledge_models  # noqa: F401
 from app.domains.probe import models as _probe_models  # noqa: F401
 from app.infrastructure.db import Base
 

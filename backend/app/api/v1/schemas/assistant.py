@@ -95,6 +95,59 @@ class CapturePatch(ApiModel):
     visibility: Visibility
 
 
+SearchQuery = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+class SearchRequest(ApiModel):
+    q: SearchQuery
+    created_after: AwareDatetime | None = None
+    created_before: AwareDatetime | None = None
+    status: CaptureStatus | None = None
+    limit: int = Field(default=20, ge=1, le=100)
+    cursor: Annotated[str, StringConstraints(max_length=2_048)] | None = None
+
+    @model_validator(mode="after")
+    def _date_range_is_ordered(self) -> "SearchRequest":
+        if (
+            self.created_after is not None
+            and self.created_before is not None
+            and self.created_before <= self.created_after
+        ):
+            raise ValueError("created_before must be later than created_after")
+        return self
+
+
+class SearchHit(ApiModel):
+    capture_id: UUID
+    title: str
+    snippet: str
+    score: float = Field(ge=0, le=1)
+    created_at: datetime
+    record: RecordRef
+    related: list[RecordRef] = Field(default_factory=list)
+
+
+class RelationshipSuggestion(ApiModel):
+    id: UUID
+    source: RecordRef
+    target: RecordRef
+    relation_type: Literal["related_to", "part_of", "follows"]
+    rationale: str
+    confidence: float = Field(ge=0, le=1)
+    provenance: Literal["ai_inferred", "user_stated"]
+    model: str
+    prompt_version: str
+    status: Literal["pending", "accepted", "rejected", "expired"]
+    source_seq: int = Field(ge=1)
+    target_seq: int = Field(ge=1)
+    created_at: datetime
+    resolved_at: datetime | None = None
+
+
+class RelationshipResolveRequest(ApiModel):
+    decision: Literal["accept", "reject"]
+
+
 class Conversation(ApiModel):
     id: UUID
     started_at: datetime

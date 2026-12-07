@@ -17,14 +17,27 @@ from app.domains.capture.processing import Processor, intake, process_once, sche
 from app.domains.capture.service import reprocess
 from app.domains.identity.content_access import ContentAccess
 from app.domains.jobs.models import Job
+from app.domains.knowledge.embeddings import (
+    EmbeddingProvider,
+    schedule_index_once,
+)
+from app.domains.knowledge.embeddings import (
+    process_once as process_embedding_once,
+)
 from app.infrastructure.db import Database
-from app.infrastructure.openai_capture import OpenAICapture
+from app.infrastructure.openai_capture import OpenAICapture, OpenAIEmbedding
 
 logger = logging.getLogger("miveralta.jobs")
 HEARTBEAT = Path("/tmp/miveralta-capture-jobs.heartbeat")  # noqa: S108
 
 
-async def _loop(database: Database, mode: str, processor: Processor = intake) -> None:
+async def _loop(
+    database: Database,
+    mode: str,
+    processor: Processor = intake,
+    embedding_provider: EmbeddingProvider | None = None,
+    embedding_model: str | None = None,
+) -> None:
     step = (
         partial(process_once, processor=processor, timeout_seconds=45, lease_seconds=60)
         if mode == "worker"
@@ -33,6 +46,12 @@ async def _loop(database: Database, mode: str, processor: Processor = intake) ->
     while True:
         try:
             count = await step(database)
+            if mode == "worker" and embedding_provider is not None and embedding_model is not None:
+                async with database.sessionmaker.begin() as db:
+                    count += await schedule_index_once(db, embedding_model)
+                count += int(
+                    await process_embedding_once(database, embedding_provider, embedding_model)
+                )
             await asyncio.to_thread(HEARTBEAT.touch, mode=0o600)
         except Exception as exc:
             logger.error(
@@ -45,28 +64,47 @@ async def _loop(database: Database, mode: str, processor: Processor = intake) ->
 
 
 async def _worker(database: Database, settings: Settings) -> None:
-    if not settings.ai_enabled:
+    if not settings.ai_enabled and not settings.embeddings_enabled:
         await _loop(database, "worker")
         return
     key = settings.openai_api_key
-    extraction = settings.openai_extraction_model
-    transcription = settings.openai_transcription_model
-    assert key and extraction and transcription
+    assert key
+    processor: Processor = intake
+    embedding_provider = None
+    if settings.ai_enabled:
+        extraction = settings.openai_extraction_model
+        transcription = settings.openai_transcription_model
+        assert extraction and transcription
+    else:
+        extraction = transcription = None
+    if settings.embeddings_enabled:
+        embedding_model = settings.openai_embedding_model
+        assert embedding_model
+    else:
+        embedding_model = None
     async with httpx.AsyncClient(
         base_url="https://api.openai.com/v1/",
         timeout=35,
         trust_env=False,
     ) as client:
-        adapter = OpenAICapture(client, key.get_secret_value(), extraction, transcription)
-        await _loop(
-            database,
-            "worker",
-            Assistant(
+        if settings.embeddings_enabled:
+            assert embedding_model
+            embedding_provider = OpenAIEmbedding(client, key.get_secret_value(), embedding_model)
+        if settings.ai_enabled:
+            assert extraction and transcription
+            adapter = OpenAICapture(client, key.get_secret_value(), extraction, transcription)
+            processor = Assistant(
                 adapter,
                 settings.attachment_dir,
                 extraction_model=extraction,
                 transcription_model=transcription,
-            ),
+            )
+        await _loop(
+            database,
+            "worker",
+            processor,
+            embedding_provider,
+            embedding_model,
         )
 
 

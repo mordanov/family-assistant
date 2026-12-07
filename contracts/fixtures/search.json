@@ -1,0 +1,28 @@
+{
+  "flow": "search",
+  "side": "member",
+  "steps": [
+    {
+      "name": "authorized capture result",
+      "model": "Page<SearchHit>",
+      "json": {
+        "items": [
+          {
+            "capture_id": "018f0000-0000-7000-8000-000000000001",
+            "title": "Family picnic",
+            "snippet": "The picnic is on Saturday.",
+            "score": 0.91,
+            "created_at": "2026-12-06T10:00:00Z",
+            "record": {
+              "type": "capture",
+              "id": "018f0000-0000-7000-8000-000000000001",
+              "title": "Family picnic",
+              "url": null
+            }
+          }
+        ],
+        "next_cursor": null
+      }
+    }
+  ]
+}

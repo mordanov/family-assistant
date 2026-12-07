@@ -1,0 +1,105 @@
+# State Machines — Family Assistant
+
+> Entity lifecycles. What states exist, how transitions happen, what guards them.
+
+## Enrollment request
+
+**States:** pending, approved, rejected, expired, cancelled\
+**Initial:** pending\
+**Transitions:**
+- Creation → pending.
+- pending → expired when the request is no longer open or its expiry has passed.
+- pending → cancelled when cancellation is requested while the request is open.
+- pending → approved or rejected by admin resolution.
+**Source:** `backend/app/api/v1/schemas/member.py:13`; `backend/app/domains/identity/enrollment.py:214-216,241-244,256,271-274,427,465`.
+
+## Job
+
+**States:** pending, processing, completed, failed\
+**Initial:** pending\
+**Transitions:**
+- Enqueue → pending.
+- pending → processing when ready, of the requested type, and below the attempt limit; claiming sets a lease.
+- processing → pending for eligible retry or defer while the lease is owned and unexpired.
+- processing → completed on success; otherwise → failed when non-retryable or attempts are exhausted.
+- Expired processing leases are settled using the retry/final-outcome rule.
+**Source:** `backend/app/domains/jobs/queue.py:17-30,47-89,97-146`.
+
+## Capture processing projection
+
+**States:** received, processing, processed, needs_review, failed\
+**Initial:** received\
+**Transitions:**
+- Processing starts with capture and run set to processing.
+- A pending job projects to received; failed job projects to failed; a completed job with a result projects to that result status.
+**Source:** `backend/app/api/v1/schemas/assistant.py:17`; `backend/app/domains/capture/processing.py:128,172-186`.
+
+## Pending interaction
+
+**States:** pending, resolved, expired, cancelled\
+**Initial:** pending\
+**Transitions:**
+- Creation → pending.
+- A superseded pending prompt can transition to cancelled.
+- A successfully resolved interaction transitions to resolved.
+- Expiry is derived from a pending row whose expiry time has passed.
+**Source:** `backend/app/api/v1/schemas/assistant.py:154`; `backend/app/domains/capture/conversation.py:132,179-182,239,319-328,419`.
+
+## Capture relationship suggestion
+
+**States:** pending, accepted, rejected, expired\
+**Initial:** pending when confidence is below the documented 0.95 auto-accept threshold; accepted at or above it\
+**Transitions:**
+- Extraction creates one provenance-bearing relationship per source/target/type; duplicate extraction leaves the existing status and provenance unchanged.
+- pending → accepted or rejected by a member-visible decision.
+- accepted or rejected → pending on undo.
+- pending, accepted or rejected → expired when either source or target is superseded by a correction/retraction.
+- An expired or otherwise stale source/target is not resolvable or returned as a current suggestion.
+**Source:** `backend/app/domains/knowledge/relationships.py:18-248`; `backend/app/domains/knowledge/models.py:58-101`.
+
+## Android enrollment
+
+**States:** EnterName, Waiting, Finished, Approved\
+**Initial:** EnterName\
+**Transitions:**
+- Successful submission → Waiting; submission errors return to EnterName with an error.
+- Pending poll remains Waiting; approved with a session → Approved.
+- Rejected, expired, cancelled or locally expired → Finished.
+- Cancel while waiting → Finished; start-again from Finished → EnterName.
+**Source:** `android/app/src/main/java/ru/miveralta/assistant/enrollment/EnrollmentController.kt:28-48,62,101-132,136-179`.
+
+## Android capture queue
+
+**States:** queued, uploading, sent, failed\
+**Initial:** queued\
+**Transitions:**
+- Worker claims queued or uploading rows and marks them uploading.
+- Successful send → sent.
+- Cancellation, ended session or retryable failure → queued.
+- Exhausted retries or other handled failures → failed.
+- Explicit retry → queued.
+**Source:** `android/app/src/main/java/ru/miveralta/assistant/capture/CaptureQueue.kt:20-29,53-58`; `android/app/src/main/java/ru/miveralta/assistant/capture/CaptureWorker.kt:29-63`.
+
+## Android conversation view
+
+**States:** loading, available, unavailable\
+**Initial:** loading for the active enrolled device\
+**Transitions:**
+- Session restoration → loading, then available after fetching the current conversation and newest message page; the page is displayed chronologically.
+- Available → loading during refresh/catch-up; successful catch-up by `after_seq` → available.
+- A request failure → unavailable; retry → loading.
+- Device owner change clears the prior conversation and starts loading for the new owner; no active owner clears the conversation.
+- Capture processing status is polled only while the chat is lifecycle-started, for at most five attempts; leaving chat or backgrounding cancels collection.
+**Source:** `android/app/src/main/java/ru/miveralta/assistant/conversation/ConversationRepository.kt:14-83`; `android/app/src/main/java/ru/miveralta/assistant/AppViewModel.kt:28-33,95-145`; `android/app/src/main/java/ru/miveralta/assistant/ui/ChatScreen.kt:61-`.
+
+## Android inbox
+
+**States:** loading, available, loading-more, unavailable\
+**Initial:** loading when the Inbox destination opens for an enrolled device\
+**Transitions:**
+- Refresh loads pending interactions and the first relationship-suggestion page → available; a returned cursor makes another page available on demand.
+- Load more uses the current cursor and appends distinct suggestions; another cursor keeps load-more available, null ends pagination → available.
+- A request failure → unavailable while retaining already loaded rows; refresh retries from the first page.
+- Successful interaction or relationship resolution refreshes the inbox.
+- Device owner change cancels the in-flight inbox request and clears inbox state.
+**Source:** `android/app/src/main/java/ru/miveralta/assistant/AppViewModel.kt:43-50,180-251`; `android/app/src/main/java/ru/miveralta/assistant/ui/InboxScreen.kt:77-95`; `backend/app/api/v1/member.py:101-122`.

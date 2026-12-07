@@ -38,7 +38,11 @@ services:
 
   api:
     build: *api-build
-    environment: *api-env
+    environment:
+      <<: *api-env
+      MIVERALTA_EMBEDDINGS_ENABLED: ${MIVERALTA_EMBEDDINGS_ENABLED:-false}
+      MIVERALTA_OPENAI_API_KEY: ${MIVERALTA_OPENAI_EMBEDDING_API_KEY:-}
+      MIVERALTA_OPENAI_EMBEDDING_MODEL: ${MIVERALTA_OPENAI_EMBEDDING_MODEL:-}
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
@@ -55,6 +59,8 @@ services:
       MIVERALTA_OPENAI_API_KEY: ${MIVERALTA_OPENAI_API_KEY:-}
       MIVERALTA_OPENAI_EXTRACTION_MODEL: ${MIVERALTA_OPENAI_EXTRACTION_MODEL:-}
       MIVERALTA_OPENAI_TRANSCRIPTION_MODEL: ${MIVERALTA_OPENAI_TRANSCRIPTION_MODEL:-}
+      MIVERALTA_EMBEDDINGS_ENABLED: ${MIVERALTA_EMBEDDINGS_ENABLED:-false}
+      MIVERALTA_OPENAI_EMBEDDING_MODEL: ${MIVERALTA_OPENAI_EMBEDDING_MODEL:-}
     volumes:
       - attachments:/app/data/attachments:ro
     command: ["python", "-m", "scripts.capture_jobs", "worker"]
