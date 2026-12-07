@@ -37,6 +37,7 @@ class CaptureWork:
     recent: tuple[RecentMessage, ...] = ()
     reply_to: str | None = None
     timezone: str = "Europe/Madrid"
+    received_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,7 +130,13 @@ async def _begin(
     recent, reply_to = await conversation.context(db, access, capture, seq)
     timezone = await db.scalar(select(Family.timezone).where(Family.id == access.family_id))
     return CaptureWork(
-        capture.id, run.version, snapshot.original, recent, reply_to, timezone or "Europe/Madrid"
+        capture.id,
+        run.version,
+        snapshot.original,
+        recent,
+        reply_to,
+        timezone or "Europe/Madrid",
+        capture.created_at,
     )
 
 

@@ -26,6 +26,9 @@ Only use supplied earlier user sequence numbers as references. For requests to c
 a previous turn use correct or retract, with target_seq set to that earlier user turn. Never use
 a correction to propose other actions. Use nullable fields when not applicable. An answer with
 reply_to responds to that exact pending question. Use the supplied date and timezone.
+For any stated timing, quote the original temporal_phrase verbatim from the current message.
+Do not convert it into a date or use an example from context. Return null if no timing was stated.
+A date or vague future period alone is discussion or needs clarification, not an action request.
 """
 
 
@@ -77,7 +80,7 @@ class OpenAICapture:
                         "type": "json_schema",
                         "name": "assistant_extraction",
                         "strict": True,
-                        "schema": Extraction.model_json_schema(),
+                        "schema": Extraction.model_json_schema(mode="serialization"),
                     }
                 },
             },

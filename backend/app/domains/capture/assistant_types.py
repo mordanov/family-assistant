@@ -5,7 +5,7 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-PROMPT_VERSION = "assistant-extraction-v1"
+PROMPT_VERSION = "assistant-extraction-v2"
 REGISTRY_VERSION = "family-intents-v1"
 IntentName = Literal[
     "idea.create",
@@ -26,12 +26,15 @@ IntentName = Literal[
 
 
 class ProposedIntent(BaseModel):
-    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    model_config = ConfigDict(
+        extra="forbid", hide_input_in_errors=True, json_schema_serialization_defaults_required=True
+    )
     intent: IntentName
     subject: str = Field(min_length=1, max_length=400)
     detail: str | None = Field(max_length=2_000)
     confidence: float = Field(ge=0, le=1)
     referenced_seq: int | None = Field(ge=1)
+    temporal_phrase: str | None = Field(default=None, min_length=1, max_length=256)
 
 
 class Extraction(BaseModel):

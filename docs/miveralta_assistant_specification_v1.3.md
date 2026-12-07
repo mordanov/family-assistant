@@ -1191,6 +1191,36 @@ Requirements:
 - Preserve temporal provenance: original phrase, resolved value,
   timezone, confidence, and resolver version.
 
+**MIV-09 resolver behavior.** Conversation uses the server's capture receipt
+timestamp and the family's IANA timezone (default `Europe/Madrid`), so
+retries do not change what “tomorrow” meant. The resolver supports ISO
+calendar dates and a bounded set of English and Russian phrases: relative
+days and weeks, weekdays, named windows such as “next week”, and date
+ranges with an inclusive last day in the input and an exclusive end in
+the result. “Next Friday” means the first Friday strictly after the
+anchor's local date; bare “Friday” on a Friday requires clarification.
+Combining a supported date with a wall-clock time
+can produce a UTC instant; a date alone does not imply midnight. DST gaps,
+unqualified DST overlaps and ambiguous date formats do not produce an
+instant. An explicit UTC offset can select one occurrence of an overlap.
+Vague periods such as “before summer” provide context, not a trigger.
+
+A recurrence is one local-time series with a timezone, frequency
+(daily, weekly, monthly or yearly), interval, optional last date, and
+exception dates. Expansion is read-only and limited to a requested window
+of up to 366 days. Weekly rules may select weekdays; monthly/yearly
+occurrences with no matching day are skipped. DST gaps and overlaps are
+returned for review, not silently shifted or selected.
+
+Conversation proposals quote timing from the current turn. The backend
+stores versioned resolutions with the private interpretation and routes
+unsupported or ambiguous timing on time-sensitive proposals to private
+clarification. Reminder and calendar create/reschedule proposals require
+an explicit instant at this stage. The backend does not convert a
+recurring request or competing times into a single instant. Clarification
+asks for the complete date and time in the same message. The resolver
+does not execute actions or persist standalone events.
+
 ## 8.8. Safe autonomy policy
 
 The autonomy mode is `safe`. Apply a risk-based policy, not a single

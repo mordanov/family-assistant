@@ -1,7 +1,11 @@
 import asyncio
+from dataclasses import asdict
 from pathlib import Path
 from re import IGNORECASE, compile, search
 from urllib.parse import urlsplit, urlunsplit
+from zoneinfo import ZoneInfoNotFoundError
+
+from pydantic_core import to_jsonable_python
 
 from app.core.clock import utcnow
 from app.domains.capture.assistant_types import (
@@ -16,11 +20,23 @@ from app.domains.capture.assistant_types import (
 )
 from app.domains.capture.attachments import attachment_path
 from app.domains.capture.processing import CaptureWork, ProcessingResult
+from app.domains.temporal import Resolution, resolve
 
 MAX_INPUT_CHARS = 12_000
 MAX_TRANSCRIPT_CHARS = 50_000
 MAX_AUDIO_BYTES = 25 * 1024 * 1024
 HTTP_LINK = compile(r"https?://[^\s<>\"'`]+", IGNORECASE)
+NEEDS_EXACT_TIME = {"reminder.create", "calendar.create", "calendar.reschedule"}
+TIMED_INTENTS = NEEDS_EXACT_TIME | {"task.create", "calendar.cancel", "knowledge.search"}
+SERIES_WORDS = compile(
+    r"\b(?:every|daily|weekly|monthly|yearly|recurring|кажд\w*|ежедневно|еженедельно|"
+    r"ежемесячно|ежегодно|по (?:будням|выходным|понедельникам|вторникам|средам|"
+    r"четвергам|пятницам|субботам|воскресеньям))\b",
+    IGNORECASE,
+)
+EXTRA_TIME = compile(r"\b[0-9]{1,2}:[0-9]{2}\b")
+ALTERNATIVE_AFTER = compile(r"\s+(?:or|или)\b", IGNORECASE)
+ALTERNATIVE_BEFORE = compile(r"\b(?:or|или)\s+$", IGNORECASE)
 
 
 def _safe_link(value: str) -> str:
@@ -87,20 +103,95 @@ class Assistant:
         )
         prompt = _redact_links(work.reply_to) if work.reply_to is not None else None
         turn = TurnInput(
-            _redact_links(current)[:MAX_INPUT_CHARS], recent, prompt, timestamp, work.timezone
+            _redact_links(current)[:MAX_INPUT_CHARS],
+            recent,
+            prompt,
+            work.received_at or timestamp,
+            work.timezone,
         )
         extracted = await self.provider.extract(turn)
         result, error = _checked_reply(turn, extracted)
+        temporal: list[Resolution | None] = []
+        if error is None and extracted.mode == "propose":
+            temporal, error = _time_proposals(turn, extracted)
+            if error:
+                russian = search(r"[А-Яа-яЁё]", turn.text)
+                if error == "date_without_action":
+                    question = (
+                        "Что вы хотите сделать в это время?"
+                        if russian
+                        else "What would you like to do about that time?"
+                    )
+                elif any(
+                    item and item.problem in {"ambiguous_time", "offset_mismatch"}
+                    for item in temporal
+                ):
+                    question = (
+                        "Укажите дату и время со смещением UTC, например UTC+01:00."
+                        if russian
+                        else "Please include the date, time, and UTC offset."
+                    )
+                else:
+                    question = (
+                        "Укажите дату и время в одном сообщении, пожалуйста."
+                        if russian
+                        else "Could you include both the date and time in one message?"
+                    )
+                result = AssistantReply(question, asks=True)
         record = {
             **metadata,
             "disposition": extracted.mode if not error else "clarify",
             "output": extracted.model_dump(mode="json") if not error else None,
             "validation_error": error,
+            "temporal": [to_jsonable_python(asdict(item)) if item else None for item in temporal],
         }
         needs_review = result.asks or extracted.mode == "propose"
         return ProcessingResult(
             "needs_review" if needs_review else "processed", record, transcript, result
         )
+
+
+def _time_proposals(
+    turn: TurnInput, output: Extraction
+) -> tuple[list[Resolution | None], str | None]:
+    try:
+        if turn.reply_to is None:
+            only_date = resolve(turn.text.strip(" .!?"), now=turn.now, timezone=turn.timezone)
+            if only_date.kind != "unresolved" or only_date.problem != "unsupported":
+                return [only_date], "date_without_action"
+        resolved: list[Resolution | None] = []
+        needs_clarification = False
+        exact_phrases = {item.temporal_phrase for item in output.intents if item.temporal_phrase}
+        remaining = turn.text
+        adjacent_alternative = False
+        for quoted in sorted(exact_phrases, key=len, reverse=True):
+            before, match, after = remaining.partition(quoted)
+            if match:
+                adjacent_alternative |= bool(
+                    ALTERNATIVE_BEFORE.search(before) or ALTERNATIVE_AFTER.match(after)
+                )
+                remaining = f"{before} {after}"
+        competing_time = bool(
+            EXTRA_TIME.search(remaining) or adjacent_alternative or SERIES_WORDS.search(turn.text)
+        )
+        for intent in output.intents:
+            phrase = intent.temporal_phrase
+            if phrase is None:
+                resolved.append(None)
+                if intent.intent in NEEDS_EXACT_TIME:
+                    needs_clarification = True
+                continue
+            if phrase not in turn.text:
+                return [], "unquoted_time"
+            value = resolve(phrase, now=turn.now, timezone=turn.timezone)
+            resolved.append(value)
+            if intent.intent in NEEDS_EXACT_TIME and (value.kind != "instant" or competing_time):
+                needs_clarification = True
+            if intent.intent in TIMED_INTENTS and value.kind in {"unresolved", "vague"}:
+                needs_clarification = True
+        return resolved, "ambiguous_time" if needs_clarification else None
+    except ZoneInfoNotFoundError:
+        return [], "invalid_timezone"
 
 
 def _checked_reply(turn: TurnInput, output: Extraction) -> tuple[AssistantReply, str | None]:
