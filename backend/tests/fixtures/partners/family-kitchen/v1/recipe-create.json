@@ -1,0 +1,18 @@
+{
+  "title": "Citrus chickpea bowl",
+  "description": "A simple weeknight bowl.",
+  "ingredients": [
+    {"name": "Chickpeas", "quantity": "1", "unit": "can"},
+    {"name": "Lemon", "quantity": "1", "unit": null}
+  ],
+  "instructions": [
+    "Rinse the chickpeas.",
+    "Dress with lemon and serve."
+  ],
+  "preparation_minutes": 10,
+  "cooking_minutes": null,
+  "categories": ["main"],
+  "visibility": "private",
+  "source_url": "https://recipes.example.test/citrus-chickpea-bowl",
+  "attribution": "Example recipe source"
+}
