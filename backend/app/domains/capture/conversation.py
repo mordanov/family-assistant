@@ -32,6 +32,7 @@ from app.domains.capture.models import (
 )
 from app.domains.identity.content_access import ContentAccess, record_or_404
 from app.domains.identity.models import ROLE_MEMBER, User
+from app.domains.recipes.client import KitchenClient
 
 INTERACTION_TTL = timedelta(hours=24)
 CONTEXT_MESSAGES = 8
@@ -356,6 +357,7 @@ async def resolve(
     key: UUID,
     body: ResolveRequest,
     submit: Callable[[UUID, str, datetime], Awaitable[UUID]],
+    kitchen_client: KitchenClient | None = None,
 ) -> Interaction:
     interaction = await get_interaction(db, access, interaction_id)
     thread = interaction.conversation_id
@@ -401,6 +403,7 @@ async def resolve(
             key,
             now,
             superseded=note is not None and await is_superseded(db, note),
+            kitchen_client=kitchen_client,
         )
         answer = None
     elif isinstance(body, AnswerResolve) and row.type == "clarification":

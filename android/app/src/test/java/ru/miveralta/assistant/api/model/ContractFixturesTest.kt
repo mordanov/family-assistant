@@ -46,6 +46,14 @@ class ContractFixturesTest {
         "TaskCreate" to TaskCreate.serializer(),
         "ShoppingItem" to ShoppingItem.serializer(),
         "ShoppingItemCreate" to ShoppingItemCreate.serializer(),
+        "ReminderView" to Reminder.serializer(),
+        "ReminderAction" to ReminderAction.serializer(),
+        "NotificationPreferenceView" to NotificationPreferences.serializer(),
+        "PushDeviceRegistration" to PushDeviceRegistration.serializer(),
+        "PushDeviceRegistrationView" to PushDeviceRegistrationView.serializer(),
+        "NotificationHistoryItem" to NotificationHistoryItem.serializer(),
+        "RecipeDraftView" to RecipeDraft.serializer(),
+        "KitchenRecipeRef" to KitchenRecipeRef.serializer(),
     )
 
     private val fixtures: List<File> =

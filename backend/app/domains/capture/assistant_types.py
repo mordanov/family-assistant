@@ -4,7 +4,9 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+from app.domains.recipes.contracts import Ingredient
 
 PROMPT_VERSION = "assistant-extraction-v7"
 REGISTRY_VERSION = "family-intents-v5"
@@ -57,6 +59,13 @@ class ProposedIntent(BaseModel):
     recipient_type: Literal["family", "member"] | None = None
     recurrence_frequency: Literal["daily", "weekly"] | None = None
     recurrence_weekdays: list[int] | None = Field(default=None, max_length=7)
+    recipe_ingredients: list[Ingredient] | None = Field(default=None, max_length=100)
+    recipe_instructions: list[str] | None = Field(default=None, max_length=100)
+    recipe_prep_minutes: int | None = Field(default=None, ge=0, le=1440)
+    recipe_cook_minutes: int | None = Field(default=None, ge=0, le=1440)
+    recipe_categories: list[IntentCategory] | None = Field(default=None, max_length=30)
+    recipe_attribution: str | None = Field(default=None, max_length=500)
+    recipe_source_url: AnyHttpUrl | None = None
     target: IntentText | None = None
     quantity: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=3)
     unit: IntentUnit | None = None
@@ -75,6 +84,16 @@ class ProposedIntent(BaseModel):
                 "recurrence_frequency",
                 "recurrence_weekdays",
             },
+            "recipe.save": {
+                "visibility",
+                "recipe_ingredients",
+                "recipe_instructions",
+                "recipe_prep_minutes",
+                "recipe_cook_minutes",
+                "recipe_categories",
+                "recipe_attribution",
+                "recipe_source_url",
+            },
             "task.complete": {"target"},
             "shopping.add": {"quantity", "unit", "category"},
             "shopping.complete": {"target"},
@@ -89,6 +108,13 @@ class ProposedIntent(BaseModel):
             "recipient_type",
             "recurrence_frequency",
             "recurrence_weekdays",
+            "recipe_ingredients",
+            "recipe_instructions",
+            "recipe_prep_minutes",
+            "recipe_cook_minutes",
+            "recipe_categories",
+            "recipe_attribution",
+            "recipe_source_url",
             "target",
             "quantity",
             "unit",

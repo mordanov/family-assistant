@@ -8,9 +8,11 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
+from app.api.v1.schemas.common import Page
 from app.core.clock import utcnow
 from app.domains.capture.assistant_types import ProviderFailure, TurnInput
 from app.domains.capture.processing import process_once
+from app.domains.recipes.contracts import KitchenRecipeCreate, KitchenRecipeRef
 from tests.test_captures import PAYLOAD
 from tests.test_identity import API, Env, bearer, enrolled_device
 from tests.test_identity import env as env  # noqa: F401
@@ -83,6 +85,291 @@ def test_intent_contract_accepts_relevant_fields_and_rejects_irrelevant_fields()
             recurrence_frequency="daily",
             recurrence_weekdays=[1],
         )
+
+
+def test_recipe_save_intent_carries_only_explicit_recipe_facts() -> None:
+    from app.domains.capture.assistant_types import ProposedIntent
+    from app.domains.recipes.contracts import Ingredient
+
+    intent = ProposedIntent(
+        intent="recipe.save",
+        subject="Lentil soup",
+        source_phrase="Save this lentil soup recipe",
+        detail="A simple soup",
+        confidence=0.99,
+        referenced_seq=None,
+        temporal_phrase=None,
+        visibility="private",
+        recipe_ingredients=[Ingredient(name="lentils", quantity="1", unit="cup")],
+        recipe_instructions=["Simmer until tender"],
+        recipe_prep_minutes=10,
+        recipe_cook_minutes=30,
+        recipe_categories=["soup"],
+        recipe_attribution="Family recipe",
+        recipe_source_url="https://recipes.example/lentils",
+    )
+    assert intent.recipe_ingredients == [Ingredient(name="lentils", quantity="1", unit="cup")]
+    assert intent.recipe_instructions == ["Simmer until tender"]
+    assert str(intent.recipe_source_url) == "https://recipes.example/lentils"
+
+    with pytest.raises(ValidationError):
+        ProposedIntent(
+            intent="task.create",
+            subject="Pack",
+            source_phrase="Pack the bag",
+            detail=None,
+            confidence=0.9,
+            referenced_seq=None,
+            temporal_phrase=None,
+            recipe_ingredients=[Ingredient(name="salt")],
+        )
+
+
+async def test_recipe_url_capture_uses_safe_metadata_before_confirmation(
+    env: Env, tmp_path: Path
+) -> None:
+    from app.domains.capture.assistant import Assistant
+    from app.domains.capture.assistant_types import Extraction, ProposedIntent, TurnInput
+    from app.domains.recipes.fetch import FetchedRecipePage
+
+    session = await enrolled_device(env, "Recipe URL owner")
+    owner = bearer(session["access_token"])
+    peer_session = await enrolled_device(env, "Recipe URL peer")
+    peer = bearer(peer_session["access_token"])
+    fetched_urls: list[str] = []
+
+    class Kitchen:
+        calls = 0
+
+        async def create_recipe(
+            self,
+            family_id: UUID,
+            member_id: UUID,
+            idempotency_key: UUID,
+            payload: KitchenRecipeCreate,
+        ) -> KitchenRecipeRef:
+            self.calls += 1
+            return KitchenRecipeRef(
+                recipe_id=92,
+                version=1,
+                visibility="private",
+                canonical_url="https://kitchen.example/recipes/92",
+            )
+
+        async def search_recipes(
+            self, family_id: UUID, member_id: UUID, query: str, cursor: str | None
+        ) -> Page[KitchenRecipeRef]:
+            return Page(items=[], next_cursor=None)
+
+        async def edit_recipe(
+            self,
+            family_id: UUID,
+            member_id: UUID,
+            recipe_id: int,
+            version: int,
+            payload: KitchenRecipeCreate,
+        ) -> KitchenRecipeRef:
+            raise AssertionError("unexpected edit")
+
+    kitchen = Kitchen()
+    env.app.state.kitchen_client = kitchen
+
+    async def fetch(url: str) -> FetchedRecipePage:
+        fetched_urls.append(url)
+        return FetchedRecipePage(
+            url="https://recipes.example/lentils",
+            content_type="application/ld+json",
+            body=(
+                b'{"@type":"Recipe","name":"Lentil soup","recipeIngredient":["lentils"],'
+                b'"recipeInstructions":["Simmer"]}'
+            ),
+        )
+
+    class Provider:
+        async def transcribe(self, file: Path) -> str:
+            raise AssertionError("unexpected audio")
+
+        async def extract(self, turn: TurnInput) -> Extraction:
+            return Extraction(
+                mode="propose",
+                reply="I can save that recipe.",
+                options=[],
+                intents=[
+                    ProposedIntent(
+                        intent="recipe.save",
+                        subject="Save the linked recipe",
+                        source_phrase=turn.text,
+                        detail=None,
+                        confidence=0.99,
+                        referenced_seq=None,
+                        temporal_phrase=None,
+                    )
+                ],
+                target_seq=None,
+            )
+
+    capture = await env.member.post(
+        f"{API}/captures",
+        json={
+            **PAYLOAD,
+            "source": "share_url",
+            "text": "Save this recipe",
+            "url": "https://recipes.example/lentils",
+        },
+        headers={**owner, "Idempotency-Key": str(uuid4())},
+    )
+    assert capture.status_code == 202
+    worker = Assistant(
+        Provider(),
+        tmp_path,
+        extraction_model="test",
+        transcription_model="test",
+        recipe_fetcher=fetch,
+    )
+    assert await process_once(env.app.state.db, worker)
+    assert fetched_urls == ["https://recipes.example/lentils"]
+    action = (await env.member.get(f"{API}/actions", headers=owner)).json()["items"][0]
+    assert action["intent"] == "recipe.save"
+    interaction = (
+        await env.member.get(f"{API}/interactions/{action['interaction_id']}", headers=owner)
+    ).json()
+    assert interaction["proposed_action"]["intent"] == "recipe.save"
+    assert kitchen.calls == 0
+    assert any(
+        detail["value"] == "Lentil soup" for detail in interaction["proposed_action"]["details"]
+    )
+    owner_drafts = (await env.member.get(f"{API}/recipe-drafts", headers=owner)).json()["items"]
+    peer_drafts = (await env.member.get(f"{API}/recipe-drafts", headers=peer)).json()["items"]
+    assert len(owner_drafts) == 1
+    assert owner_drafts[0]["status"] == "draft"
+    assert peer_drafts == []
+    assert any(detail["value"] == "lentils" for detail in interaction["proposed_action"]["details"])
+    confirmed = await env.member.post(
+        f"{API}/interactions/{action['interaction_id']}/resolve",
+        json={
+            "type": "confirm",
+            "action_digest": interaction["proposed_action"]["action_digest"],
+        },
+        headers={**owner, "Idempotency-Key": str(uuid4())},
+    )
+    assert confirmed.status_code == 200
+    assert confirmed.json()["resolution"]["action_result"]["type"] == "done"
+    assert kitchen.calls == 1
+    drafts = (await env.member.get(f"{API}/recipe-drafts", headers=owner)).json()["items"]
+    assert drafts[0]["status"] == "saved"
+    assert drafts[0]["partner_recipe_id"] == 92
+
+
+async def test_incomplete_recipe_draft_can_be_completed_and_confirmed(
+    env: Env, tmp_path: Path
+) -> None:
+    from app.domains.capture.assistant import Assistant
+    from app.domains.capture.assistant_types import Extraction, ProposedIntent, TurnInput
+
+    session = await enrolled_device(env, "Incomplete recipe owner")
+    owner = bearer(session["access_token"])
+
+    class Provider:
+        async def transcribe(self, file: Path) -> str:
+            raise AssertionError("unexpected audio")
+
+        async def extract(self, turn: TurnInput) -> Extraction:
+            return Extraction(
+                mode="propose",
+                reply="I can help with that recipe.",
+                options=[],
+                intents=[
+                    ProposedIntent(
+                        intent="recipe.save",
+                        subject="Toast",
+                        source_phrase=turn.text,
+                        detail=None,
+                        confidence=0.99,
+                        referenced_seq=None,
+                        temporal_phrase=None,
+                    )
+                ],
+                target_seq=None,
+            )
+
+    capture = await env.member.post(
+        f"{API}/captures",
+        json={**PAYLOAD, "text": "Save my toast recipe"},
+        headers={**owner, "Idempotency-Key": str(uuid4())},
+    )
+    assert capture.status_code == 202
+    worker = Assistant(Provider(), tmp_path, extraction_model="test", transcription_model="test")
+    assert await process_once(env.app.state.db, worker)
+    drafts = (await env.member.get(f"{API}/recipe-drafts", headers=owner)).json()["items"]
+    assert len(drafts) == 1
+    assert drafts[0]["status"] == "draft"
+    assert drafts[0]["missing_fields"] == ["ingredients", "instructions"]
+    assert (await env.member.get(f"{API}/actions", headers=owner)).json()["items"] == []
+
+    completed = await env.member.patch(
+        f"{API}/recipe-drafts/{drafts[0]['id']}",
+        json={
+            "title": "Toast",
+            "ingredients": [{"name": "bread"}],
+            "instructions": ["Toast the bread"],
+            "visibility": "private",
+        },
+        headers=owner,
+    )
+    assert completed.status_code == 200
+    assert completed.json()["missing_fields"] == []
+    confirmation = await env.member.post(
+        f"{API}/recipe-drafts/{drafts[0]['id']}/confirm", headers=owner
+    )
+    assert confirmation.status_code == 200
+    proposal = confirmation.json()["proposed_action"]
+    assert proposal["intent"] == "recipe.save"
+    assert any(detail["value"] == "bread" for detail in proposal["details"])
+
+    class Kitchen:
+        calls = 0
+
+        async def create_recipe(
+            self,
+            family_id: UUID,
+            member_id: UUID,
+            idempotency_key: UUID,
+            payload: KitchenRecipeCreate,
+        ) -> KitchenRecipeRef:
+            self.calls += 1
+            return KitchenRecipeRef(
+                recipe_id=93,
+                version=1,
+                visibility="private",
+                canonical_url="https://kitchen.example/recipes/93",
+            )
+
+        async def search_recipes(
+            self, family_id: UUID, member_id: UUID, query: str, cursor: str | None
+        ) -> Page[KitchenRecipeRef]:
+            return Page(items=[], next_cursor=None)
+
+        async def edit_recipe(
+            self,
+            family_id: UUID,
+            member_id: UUID,
+            recipe_id: int,
+            version: int,
+            payload: KitchenRecipeCreate,
+        ) -> KitchenRecipeRef:
+            raise AssertionError("unexpected edit")
+
+    kitchen = Kitchen()
+    env.app.state.kitchen_client = kitchen
+    assert kitchen.calls == 0
+    saved = await env.member.post(
+        f"{API}/interactions/{confirmation.json()['id']}/resolve",
+        json={"type": "confirm", "action_digest": proposal["action_digest"]},
+        headers={**owner, "Idempotency-Key": str(uuid4())},
+    )
+    assert saved.status_code == 200
+    assert saved.json()["resolution"]["action_result"]["type"] == "done"
+    assert kitchen.calls == 1
 
 
 async def test_reminder_intent_saves_only_after_exact_family_confirmation(

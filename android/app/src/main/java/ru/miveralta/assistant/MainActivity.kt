@@ -1,8 +1,12 @@
 package ru.miveralta.assistant
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
@@ -12,11 +16,20 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.launch
 import ru.miveralta.assistant.ui.EnrollmentScreen
 import ru.miveralta.assistant.ui.HomeScreen
+import ru.miveralta.assistant.notifications.pushRegistration
 
 class MainActivity : ComponentActivity() {
     private val viewModel: AppViewModel by viewModels()
+    private val notificationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> registerPushDevice(granted) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -31,7 +44,12 @@ class MainActivity : ComponentActivity() {
                         EnrollmentScreen(controller)
                     } else {
                         key(current.me.device.id) {
-                            HomeScreen(me = current.me, viewModel = viewModel, onLogout = viewModel::logout)
+                            HomeScreen(
+                                me = current.me,
+                                viewModel = viewModel,
+                                onLogout = viewModel::logout,
+                                onRequestNotificationPermission = ::requestNotificationPermission,
+                            )
                         }
                     }
                 }
@@ -45,8 +63,49 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun receive(intent: Intent) {
+        if (viewModel.receiveNotification(intent)) return
         if (intent.action in setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE) && !viewModel.receiveShare(intent)) {
             Toast.makeText(this, R.string.capture_sign_in_to_share, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun requestNotificationPermission() {
+        if (
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            registerPushDevice(true)
+        } else {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    private fun registerPushDevice(granted: Boolean) {
+        val current = viewModel.session.value ?: return
+        val app = application as AssistantApplication
+        if (!granted) {
+            sendRegistration(app, current.me.device.id, pushRegistration(false, null))
+            return
+        }
+        if (FirebaseApp.getApps(this).isEmpty()) {
+            sendRegistration(app, current.me.device.id, pushRegistration(true, null))
+            return
+        }
+        FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+            sendRegistration(app, current.me.device.id, pushRegistration(true, token))
+        }
+    }
+
+    private fun sendRegistration(
+        app: AssistantApplication,
+        owner: java.util.UUID,
+        registration: ru.miveralta.assistant.api.model.PushDeviceRegistration,
+    ) {
+        lifecycleScope.launch {
+            runCatching {
+                app.sessions.authorized(owner) { app.api.registerPushDevice(it, registration) }
+            }
         }
     }
 }

@@ -58,6 +58,22 @@
 **Shape at each step:** `Extraction` → validated `ProposedIntent` → scoped domain request or `PendingInteraction` → domain response/receipt persisted with `Interpretation`.\
 **Source:** `backend/app/domains/capture/assistant_types.py:9-72`; `backend/app/infrastructure/openai_capture.py:20-45,80-103`; `backend/app/domains/capture/assistant.py:241-270`; `backend/app/domains/capture/actions.py:463-530,576-600,798-895`; `backend/app/domains/capture/processing.py:201-250`; `backend/app/domains/capture/conversation.py:352-418`.
 
+## Reminder scheduling and notification delivery
+
+**Source:** A member-created or assistant-confirmed reminder, member notification preferences and an enrolled device's FCM permission/token registration.\
+**Sink:** Reminder/occurrence rows, leased `reminder.deliver` jobs, per-device delivery history, and the Android notification screen/deep link.\
+**Transformations:** The API validates recipient ownership, timezone-aware due instant and bounded daily/weekly recurrence. A scheduler transactionally inserts deduplicated occurrences; quiet hours change only queue availability. A leased worker commits its lease before sending generic FCM data with an opaque notification ID and `miveralta://notification/{id}` link. The app resolves the authorized history/reminder through the member API; it never relies on the push payload as authorization. Permission-denied devices have their token erased and deliveries are recorded as suppressed. FCM remains at-least-once if acceptance is followed by a timeout.
+**Shape at each step:** `ReminderCreate` and preference/device registration → reminder, occurrence/job and delivery rows → generic data-only FCM → authorized `NotificationHistoryItem`/`Reminder` pages and idempotent snooze/dismiss/complete mutations.\
+**Source:** `backend/app/api/v1/{notifications.py,schemas/notifications.py}`; `backend/app/domains/notifications/{service,delivery,models}.py`; `android/app/src/main/java/ru/miveralta/assistant/{notifications/PushService.kt,ui/NotificationsScreen.kt,AppViewModel.kt}`.
+
+## Private recipe intake and Kitchen save
+
+**Source:** A member's recipe URL/share or explicitly extracted recipe facts in a capture.\
+**Sink:** An owner-private `RecipeDraftRow`, an exact Inbox confirmation, then a Family Kitchen recipe or a retained `not_saved` draft.\
+**Transformations:** For recipe URLs, the Assistant follows bounded redirects only after validating each target's DNS results and public IPs, rejects credentials/unsupported MIME types, and caps response size and timeout. Structured recipe facts are extracted without inventing missing ingredients or steps. Draft list/detail/update routes are owner-scoped. A complete draft stages a `recipe.save` confirmation whose digest binds visibility and the exact recipe snapshot; no Kitchen write occurs before confirmation. The Kitchen adapter sends family/member scope headers and a stable idempotency key, then stores only the returned ID/version/canonical URL. Configuration, authorization, network and version errors remain explicitly `Not saved`; retry uses the same payload/key. Search is delegated to Kitchen and does not create an Assistant catalog.
+**Shape at each step:** capture URL/facts → `FetchedRecipePage`/`RecipeFacts` → private recipe draft → `RecipeConfirmation`/`action_digest` → versioned Kitchen v1 request/`KitchenRecipeRef` → owner-only status/search UI.\
+**Source:** `backend/app/domains/recipes/{fetch.py,service.py,client.py,contracts.py}`; `backend/app/domains/capture/{assistant.py,actions.py}`; `backend/app/api/v1/{member.py,schemas/recipes.py}`; `backend/tests/fixtures/partners/family-kitchen/v1/`; `android/app/src/main/java/ru/miveralta/assistant/ui/RecipeStatusCard.kt`.
+
 ## Android conversation, inbox and search
 
 **Source:** Active Android device enrollment, server conversation/messages, pending interactions, relationship suggestions, and member search query.\
@@ -65,5 +81,7 @@
 **Transformations:** The app restores the current conversation and newest message page, reverses that page for chronological display, then catches up with `after_seq`; chat capture processing status is polled with a bounded lifecycle-aware flow. Inbox reads pending interactions and cursor-paginated relationship suggestions, appending more suggestions on demand, and submits typed resolutions. Search calls the member endpoint and opens a selected hit through the authorized capture-detail endpoint. Owner changes clear conversation, inbox and search state.
 **Shape at each step:** `Conversation` plus paginated `Message`; typed `Interaction`/relationship resolutions; `SearchRequest` → `Page<SearchHit>` → authorized `Capture`.\
 **Source:** `android/app/src/main/java/ru/miveralta/assistant/conversation/ConversationRepository.kt:14-83`; `android/app/src/main/java/ru/miveralta/assistant/AppViewModel.kt:28-245`; `android/app/src/main/java/ru/miveralta/assistant/ui/{ChatScreen,InboxScreen,SearchScreen}.kt`; `backend/app/api/v1/member.py:79-151,395-470`.
+
+The Android owner-scoped view model also loads notification preferences/history/reminders and private recipe drafts/search results; it clears these states on device-owner change. Notification permission revocation clears the token registration, and notification deep links carry only an opaque ID into the authenticated history view.
 
 **Scope note:** These are representative flows, not a complete inventory. External action execution is not established by the cited conversation paths.

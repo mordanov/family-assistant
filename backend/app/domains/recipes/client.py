@@ -1,0 +1,116 @@
+from typing import Any, Protocol
+from uuid import UUID
+
+import httpx
+
+from app.api.v1.schemas.common import Page
+from app.domains.recipes.contracts import KitchenRecipeCreate, KitchenRecipeRef
+
+API_PREFIX = "/api/integrations/miveralta/v1/recipes"
+
+
+class KitchenClientError(Exception):
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
+
+
+class KitchenClient(Protocol):
+    async def create_recipe(
+        self,
+        family_id: UUID,
+        member_id: UUID,
+        idempotency_key: UUID,
+        payload: KitchenRecipeCreate,
+    ) -> KitchenRecipeRef: ...
+
+    async def search_recipes(
+        self, family_id: UUID, member_id: UUID, query: str, cursor: str | None
+    ) -> Page[KitchenRecipeRef]: ...
+
+
+class FamilyKitchenClient:
+    def __init__(self, base_url: str, token: str, client: httpx.AsyncClient) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.token = token
+        self.client = client
+
+    def _headers(self, family_id: UUID, member_id: UUID) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {self.token}",
+            "X-Miveralta-Family-ID": str(family_id),
+            "X-Miveralta-Member-ID": str(member_id),
+        }
+
+    async def create_recipe(
+        self,
+        family_id: UUID,
+        member_id: UUID,
+        idempotency_key: UUID,
+        payload: KitchenRecipeCreate,
+    ) -> KitchenRecipeRef:
+        headers = self._headers(family_id, member_id)
+        headers["Idempotency-Key"] = str(idempotency_key)
+        response = await self._request(
+            "POST",
+            f"{self.base_url}{API_PREFIX}",
+            headers=headers,
+            json=payload.model_dump(mode="json"),
+        )
+        return self._recipe_ref(response)
+
+    async def search_recipes(
+        self, family_id: UUID, member_id: UUID, query: str, cursor: str | None
+    ) -> Page[KitchenRecipeRef]:
+        response = await self._request(
+            "GET",
+            f"{self.base_url}{API_PREFIX}",
+            headers=self._headers(family_id, member_id),
+            params={"q": query, "cursor": cursor, "limit": 50},
+        )
+        try:
+            return Page[KitchenRecipeRef].model_validate(response.json())
+        except (ValueError, TypeError):
+            raise KitchenClientError("invalid_response") from None
+
+    async def edit_recipe(
+        self,
+        family_id: UUID,
+        member_id: UUID,
+        recipe_id: int,
+        version: int,
+        payload: KitchenRecipeCreate,
+    ) -> KitchenRecipeRef:
+        headers = self._headers(family_id, member_id)
+        headers["If-Match"] = str(version)
+        response = await self._request(
+            "PATCH",
+            f"{self.base_url}{API_PREFIX}/{recipe_id}",
+            headers=headers,
+            json=payload.model_dump(mode="json"),
+        )
+        return self._recipe_ref(response)
+
+    async def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        try:
+            response = await self.client.request(method, url, **kwargs)
+        except httpx.TimeoutException:
+            raise KitchenClientError("kitchen_timeout") from None
+        except httpx.RequestError:
+            raise KitchenClientError("kitchen_unavailable") from None
+        if response.status_code == 409:
+            raise KitchenClientError("version_conflict")
+        if response.status_code in (401, 403):
+            raise KitchenClientError("kitchen_unauthorized")
+        if response.status_code >= 500 or response.status_code == 429:
+            raise KitchenClientError("kitchen_unavailable")
+        if not response.is_success:
+            raise KitchenClientError("kitchen_rejected")
+        return response
+
+    @staticmethod
+    def _recipe_ref(response: httpx.Response) -> KitchenRecipeRef:
+        try:
+            return KitchenRecipeRef.model_validate(response.json())
+        except (ValueError, TypeError):
+            raise KitchenClientError("invalid_response") from None

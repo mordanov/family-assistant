@@ -16,10 +16,12 @@ import org.junit.Test
 import ru.miveralta.assistant.api.model.DeviceInfo
 import ru.miveralta.assistant.api.model.EnrollmentCreateRequest
 import ru.miveralta.assistant.api.model.IdeaCreate
+import ru.miveralta.assistant.api.model.PushDeviceRegistration
 import ru.miveralta.assistant.api.model.PreparationItemPatch
 import ru.miveralta.assistant.api.model.PreparationStatus
 import ru.miveralta.assistant.api.model.RelationshipDecision
 import ru.miveralta.assistant.api.model.ResolveRequest
+import ru.miveralta.assistant.api.model.ReminderAction
 import ru.miveralta.assistant.api.model.ShoppingItemCreate
 import ru.miveralta.assistant.api.model.UnitConflictChoice
 
@@ -80,6 +82,40 @@ class RetrofitAuthApiTest {
         assertEquals("Bearer access", server.takeRequest().getHeader("Authorization"))
         val error = runCatching { api.cancelEnrollment(UUID(0, 1), "poll") }.exceptionOrNull() as ApiException
         assertEquals("session_revoked", error.code)
+    }
+
+    @Test
+    fun reminderActionsAndPermissionRevocationUseScopedMemberRoutes() = runBlocking {
+        val reminderId = UUID.fromString("0193a1b2-0000-7000-8000-000000000030")
+        val snooze = java.time.Instant.parse("2026-12-07T10:15:00Z")
+        server.enqueue(
+            MockResponse().setBody(
+                """{"id":"$reminderId","title":"Take vitamins","due_at":"2026-12-07T10:15:00Z",
+                   "timezone":"Europe/Madrid","recipient_type":"member","recipient_member_id":"00000000-0000-0000-0000-000000000001",
+                   "status":"scheduled"}""".trimIndent(),
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody("""{"permission":"denied","status":"disabled"}"""),
+        )
+
+        api.actOnReminder(
+            "access",
+            reminderId,
+            UUID.fromString("0193a1b2-0000-7000-8000-000000000031"),
+            ReminderAction(action = "snooze", snoozeUntil = snooze),
+        )
+        api.registerPushDevice("access", PushDeviceRegistration(permission = "denied"))
+
+        val action = server.takeRequest()
+        assertEquals("/api/v1/reminders/$reminderId/actions", action.path)
+        assertEquals("Bearer access", action.getHeader("Authorization"))
+        assertEquals("0193a1b2-0000-7000-8000-000000000031", action.getHeader("Idempotency-Key"))
+        assertTrue(action.body.readUtf8().contains("\"snooze_until\":\"2026-12-07T10:15:00Z\""))
+        val registration = server.takeRequest()
+        assertEquals("/api/v1/notifications/device-token", registration.path)
+        assertEquals("Bearer access", registration.getHeader("Authorization"))
+        assertTrue(registration.body.readUtf8().contains("\"permission\":\"denied\""))
     }
 
     @Test

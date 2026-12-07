@@ -1,10 +1,12 @@
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from pathlib import Path
 from re import IGNORECASE, compile, search
 from urllib.parse import urlsplit, urlunsplit
 from zoneinfo import ZoneInfoNotFoundError
 
+from pydantic import AnyHttpUrl
 from pydantic_core import to_jsonable_python
 
 from app.core.clock import utcnow
@@ -21,6 +23,12 @@ from app.domains.capture.assistant_types import (
 )
 from app.domains.capture.attachments import attachment_path
 from app.domains.capture.processing import CaptureWork, ProcessingResult
+from app.domains.recipes.fetch import (
+    FetchedRecipePage,
+    RecipeFetchError,
+    extract_recipe_facts,
+    fetch_recipe_page,
+)
 from app.domains.temporal import Resolution, resolve
 
 MAX_INPUT_CHARS = 12_000
@@ -43,6 +51,7 @@ SERIES_WORDS = compile(
 EXTRA_TIME = compile(r"\b[0-9]{1,2}:[0-9]{2}\b")
 ALTERNATIVE_AFTER = compile(r"\s+(?:or|или)\b", IGNORECASE)
 ALTERNATIVE_BEFORE = compile(r"\b(?:or|или)\s+$", IGNORECASE)
+RecipeFetcher = Callable[[str], Awaitable[FetchedRecipePage]]
 
 
 def _safe_link(value: str) -> str:
@@ -65,11 +74,13 @@ class Assistant:
         *,
         extraction_model: str,
         transcription_model: str,
+        recipe_fetcher: RecipeFetcher = fetch_recipe_page,
     ) -> None:
         self.provider = provider
         self.attachment_dir = attachment_dir
         self.extraction_model = extraction_model
         self.transcription_model = transcription_model
+        self.recipe_fetcher = recipe_fetcher
 
     async def __call__(self, work: CaptureWork) -> ProcessingResult:
         original = work.original
@@ -116,6 +127,58 @@ class Assistant:
             work.timezone,
         )
         extracted = await self.provider.extract(turn)
+        recipe_intents = [item for item in extracted.intents if item.intent == "recipe.save"]
+        if original.url is not None and len(recipe_intents) == 1:
+            try:
+                page = await self.recipe_fetcher(original.url)
+            except RecipeFetchError:
+                russian = bool(search(r"[А-Яа-яЁё]", turn.text))
+                reply = AssistantReply(
+                    "Не удалось безопасно получить рецепт; черновик не создан."
+                    if russian
+                    else "I couldn't safely retrieve that recipe; no draft was created.",
+                    asks=True,
+                )
+                return ProcessingResult(
+                    "needs_review",
+                    {**metadata, "disposition": "recipe_fetch_failed"},
+                    transcript,
+                    reply,
+                )
+            facts = extract_recipe_facts(page)
+            if facts.title is None:
+                russian = bool(search(r"[А-Яа-яЁё]", turn.text))
+                reply = AssistantReply(
+                    "Как называется этот рецепт?" if russian else "What is the recipe title?",
+                    asks=True,
+                )
+                return ProcessingResult(
+                    "needs_review",
+                    {**metadata, "disposition": "recipe_title_missing"},
+                    transcript,
+                    reply,
+                )
+            updated_intent = recipe_intents[0].model_copy(
+                update={
+                    "subject": facts.title,
+                    "detail": facts.description,
+                    "recipe_ingredients": facts.ingredients,
+                    "recipe_instructions": facts.instructions,
+                    "recipe_prep_minutes": facts.preparation_minutes,
+                    "recipe_cook_minutes": facts.cooking_minutes,
+                    "recipe_categories": facts.categories,
+                    "recipe_attribution": facts.attribution,
+                    "recipe_source_url": AnyHttpUrl(page.url),
+                }
+            )
+            extracted = extracted.model_copy(
+                update={
+                    "intents": [
+                        updated_intent if item is recipe_intents[0] else item
+                        for item in extracted.intents
+                    ]
+                }
+            )
         known_user_sequences = {message.seq for message in recent if message.role == "user"}
         extracted = extracted.model_copy(
             update={

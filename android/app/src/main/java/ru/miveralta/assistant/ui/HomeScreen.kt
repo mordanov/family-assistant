@@ -58,15 +58,24 @@ internal enum class HomeDestination {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun HomeScreen(me: Me, viewModel: AppViewModel, onLogout: () -> Unit) {
+internal fun HomeScreen(
+    me: Me,
+    viewModel: AppViewModel,
+    onLogout: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val incomingShare by viewModel.incomingShare.collectAsState()
+    val notificationId by viewModel.notificationId.collectAsState()
     var destination by remember { mutableStateOf(HomeDestination.CHAT) }
     var confirmLogout by remember { mutableStateOf(false) }
 
     LaunchedEffect(incomingShare?.owner) {
         if (incomingShare?.owner == me.device.id) destination = HomeDestination.CHAT
+    }
+    LaunchedEffect(notificationId) {
+        if (notificationId != null) destination = HomeDestination.NOTIFICATIONS
     }
 
     ModalNavigationDrawer(
@@ -110,6 +119,18 @@ internal fun HomeScreen(me: Me, viewModel: AppViewModel, onLogout: () -> Unit) {
                 HomeDestination.TASKS ->
                     TasksScreen(me.device.id, me.user.id, viewModel, Modifier.padding(padding))
                 HomeDestination.SHOPPING -> ShoppingScreen(me.device.id, viewModel, Modifier.padding(padding))
+                HomeDestination.RECIPES -> RecipeStatusCard(
+                    me.device.id,
+                    viewModel,
+                    Modifier.padding(padding),
+                    onReviewInInbox = { destination = HomeDestination.INBOX },
+                )
+                HomeDestination.NOTIFICATIONS -> NotificationsScreen(
+                    me.device.id,
+                    viewModel,
+                    Modifier.padding(padding),
+                    onRequestNotificationPermission,
+                )
                 else -> UnavailableScreen(destination, Modifier.padding(padding))
             }
         }

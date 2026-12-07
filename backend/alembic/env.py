@@ -13,6 +13,7 @@ from app.domains.jobs import models as _jobs_models  # noqa: F401
 from app.domains.knowledge import models as _knowledge_models  # noqa: F401
 from app.domains.notifications import models as _notification_models  # noqa: F401
 from app.domains.probe import models as _probe_models  # noqa: F401
+from app.domains.recipes import models as _recipe_models  # noqa: F401
 from app.domains.shopping import models as _shopping_models  # noqa: F401
 from app.domains.tasks import models as _task_models  # noqa: F401
 from app.domains.trips import models as _trip_models  # noqa: F401

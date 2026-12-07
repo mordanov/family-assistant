@@ -84,17 +84,13 @@ class FcmPushSender:
         body = {
             "message": {
                 "token": token,
-                "notification": {
-                    "title": "Reminder",
-                    "body": "Open Family Assistant to view a reminder.",
-                },
                 "data": {
                     "notification_id": str(notification_id),
                     "deep_link": f"miveralta://notification/{notification_id}",
                 },
                 "android": {
+                    "priority": "HIGH",
                     "collapse_key": str(notification_id),
-                    "notification": {"tag": str(notification_id)},
                 },
             }
         }

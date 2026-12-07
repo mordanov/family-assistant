@@ -199,8 +199,10 @@ async def test_fcm_payload_contains_only_generic_reminder_text() -> None:
     body = requests[0].content.decode()
     payload: dict[str, Any] = json.loads(body)
     assert "A private reminder title" not in body
-    assert payload["message"]["notification"]["title"] == "Reminder"
+    assert "notification" not in payload["message"]
     assert payload["message"]["data"]["notification_id"] == str(notification_id)
+    assert payload["message"]["data"]["deep_link"] == f"miveralta://notification/{notification_id}"
+    assert payload["message"]["android"]["priority"] == "HIGH"
 
 
 def test_quiet_hours_defer_queue_availability_without_changing_due_instant() -> None:

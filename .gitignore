@@ -11,6 +11,7 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+android/app/google-services.json
 *.jks
 *.keystore
 .idea/

@@ -163,6 +163,23 @@ Resolving it:
 This replaces the spec's `POST /actions/{id}/approve|reject`. There is one resolve path, and
 `GET /actions` is history only. Only Android resolves interactions; the admin Web UI cannot.
 
+## Reminders and notifications
+
+Member routes expose `/reminders`, reminder actions, notification preferences, device-token
+registration and delivery history. Recipient defaults are explicit; `Just me` is owner-scoped.
+Daily and weekly recurrence is bounded by the schema. Delivery history reports pending, sent,
+suppressed, retrying or failed outcomes. FCM carries generic data-only content and an opaque
+notification deep link; the authenticated API is authoritative for reminder details and actions.
+Permission denial sends a null token and disables that device registration.
+
+## Assistant recipe drafts
+
+`/recipe-drafts` and its detail/update/retry/confirm routes are owner-scoped. Drafts remain private
+until the member confirms the exact recipe payload and selected Kitchen visibility. A successful
+save returns the Kitchen recipe reference; failed saves remain `not_saved` and retry with the same
+confirmed payload and partner idempotency key. `/recipes/search` delegates search to the versioned
+Family Kitchen v1 contract; Assistant does not mirror the partner catalog.
+
 ## Integrations
 
 `IntegrationStatus` reports provider, scope (`user` or `family`), state and a human label.
@@ -176,6 +193,5 @@ This replaces the spec's `POST /actions/{id}/approve|reject`. There is one resol
 ## Not yet in this contract
 
 Each of these ships its typed contract and fixtures with its own ticket:
-- Domain CRUD for recipes, movies, calendar and reminders.
+- Domain CRUD for movies and calendar.
 - Google connect and callback.
-- Notification preferences and deep links.

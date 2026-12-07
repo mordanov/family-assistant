@@ -231,6 +231,7 @@ class Resolution(ApiModel):
     type: Literal["confirmed", "rejected", "chosen", "answered"]
     option_id: str | None = None
     resolved_at: datetime
+    action_result: ActionResult | None = None
 
 
 class Interaction(ApiModel):

@@ -20,6 +20,7 @@ import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Part
+import retrofit2.http.PUT
 import retrofit2.http.Query
 import ru.miveralta.assistant.api.model.ApiJson
 import ru.miveralta.assistant.api.model.Attachment
@@ -39,6 +40,8 @@ import ru.miveralta.assistant.api.model.IdeaPatch
 import ru.miveralta.assistant.api.model.Interaction
 import ru.miveralta.assistant.api.model.Message
 import ru.miveralta.assistant.api.model.Me
+import ru.miveralta.assistant.api.model.NotificationHistoryItem
+import ru.miveralta.assistant.api.model.NotificationPreferences
 import ru.miveralta.assistant.api.model.Page
 import ru.miveralta.assistant.api.model.PreparationItem
 import ru.miveralta.assistant.api.model.PreparationItemPatch
@@ -48,6 +51,13 @@ import ru.miveralta.assistant.api.model.RelationshipSuggestion
 import ru.miveralta.assistant.api.model.ResolveRequest
 import ru.miveralta.assistant.api.model.SearchHit
 import ru.miveralta.assistant.api.model.RefreshRequest
+import ru.miveralta.assistant.api.model.PushDeviceRegistration
+import ru.miveralta.assistant.api.model.PushDeviceRegistrationView
+import ru.miveralta.assistant.api.model.Reminder
+import ru.miveralta.assistant.api.model.ReminderAction
+import ru.miveralta.assistant.api.model.RecipeDraft
+import ru.miveralta.assistant.api.model.RecipePayload
+import ru.miveralta.assistant.api.model.KitchenRecipeRef
 import ru.miveralta.assistant.api.model.ShoppingItem
 import ru.miveralta.assistant.api.model.ShoppingItemCreate
 import ru.miveralta.assistant.api.model.ShoppingItemPatch
@@ -160,6 +170,48 @@ interface AuthApi {
     suspend fun purchaseShoppingItem(accessToken: String, itemId: UUID): ShoppingItem
     suspend fun undoShoppingPurchase(accessToken: String, itemId: UUID): ShoppingItem
     suspend fun removeShoppingItem(accessToken: String, itemId: UUID)
+    suspend fun reminders(accessToken: String, cursor: String? = null): Page<Reminder> =
+        throw UnsupportedOperationException("reminders is not configured")
+    suspend fun actOnReminder(
+        accessToken: String,
+        reminderId: UUID,
+        idempotencyKey: UUID,
+        body: ReminderAction,
+    ): Reminder = throw UnsupportedOperationException("actOnReminder is not configured")
+    suspend fun notificationPreferences(accessToken: String): NotificationPreferences =
+        throw UnsupportedOperationException("notificationPreferences is not configured")
+    suspend fun updateNotificationPreferences(
+        accessToken: String,
+        body: NotificationPreferences,
+    ): NotificationPreferences =
+        throw UnsupportedOperationException("updateNotificationPreferences is not configured")
+    suspend fun registerPushDevice(
+        accessToken: String,
+        body: PushDeviceRegistration,
+    ): PushDeviceRegistrationView =
+        throw UnsupportedOperationException("registerPushDevice is not configured")
+    suspend fun notificationHistory(
+        accessToken: String,
+        cursor: String? = null,
+    ): Page<NotificationHistoryItem> =
+        throw UnsupportedOperationException("notificationHistory is not configured")
+    suspend fun recipeDrafts(accessToken: String, cursor: String? = null): Page<RecipeDraft> =
+        throw UnsupportedOperationException("recipeDrafts is not configured")
+    suspend fun updateRecipeDraft(
+        accessToken: String,
+        draftId: UUID,
+        body: RecipePayload,
+    ): RecipeDraft = throw UnsupportedOperationException("updateRecipeDraft is not configured")
+    suspend fun confirmRecipeDraft(accessToken: String, draftId: UUID): Interaction =
+        throw UnsupportedOperationException("confirmRecipeDraft is not configured")
+    suspend fun retryRecipeDraft(accessToken: String, draftId: UUID): RecipeDraft =
+        throw UnsupportedOperationException("retryRecipeDraft is not configured")
+    suspend fun searchRecipes(
+        accessToken: String,
+        query: String,
+        cursor: String? = null,
+    ): Page<KitchenRecipeRef> =
+        throw UnsupportedOperationException("searchRecipes is not configured")
 }
 
 private interface AuthService {
@@ -434,6 +486,76 @@ private interface AuthService {
         @Header("Authorization") bearer: String,
         @Path("itemId") itemId: String,
     ): Response<Unit>
+
+    @GET("api/v1/reminders")
+    suspend fun reminders(
+        @Header("Authorization") bearer: String,
+        @Query("cursor") cursor: String?,
+        @Query("limit") limit: Int,
+    ): Page<Reminder>
+
+    @POST("api/v1/reminders/{reminderId}/actions")
+    suspend fun actOnReminder(
+        @Header("Authorization") bearer: String,
+        @Path("reminderId") reminderId: String,
+        @Header("Idempotency-Key") key: String,
+        @Body body: ReminderAction,
+    ): Reminder
+
+    @GET("api/v1/notifications/preferences")
+    suspend fun notificationPreferences(@Header("Authorization") bearer: String): NotificationPreferences
+
+    @PATCH("api/v1/notifications/preferences")
+    suspend fun updateNotificationPreferences(
+        @Header("Authorization") bearer: String,
+        @Body body: NotificationPreferences,
+    ): NotificationPreferences
+
+    @PUT("api/v1/notifications/device-token")
+    suspend fun registerPushDevice(
+        @Header("Authorization") bearer: String,
+        @Body body: PushDeviceRegistration,
+    ): PushDeviceRegistrationView
+
+    @GET("api/v1/notifications")
+    suspend fun notificationHistory(
+        @Header("Authorization") bearer: String,
+        @Query("cursor") cursor: String?,
+        @Query("limit") limit: Int,
+    ): Page<NotificationHistoryItem>
+
+    @GET("api/v1/recipe-drafts")
+    suspend fun recipeDrafts(
+        @Header("Authorization") bearer: String,
+        @Query("cursor") cursor: String?,
+        @Query("limit") limit: Int,
+    ): Page<RecipeDraft>
+
+    @PATCH("api/v1/recipe-drafts/{draftId}")
+    suspend fun updateRecipeDraft(
+        @Header("Authorization") bearer: String,
+        @Path("draftId") draftId: String,
+        @Body body: RecipePayload,
+    ): RecipeDraft
+
+    @POST("api/v1/recipe-drafts/{draftId}/confirm")
+    suspend fun confirmRecipeDraft(
+        @Header("Authorization") bearer: String,
+        @Path("draftId") draftId: String,
+    ): Interaction
+
+    @POST("api/v1/recipe-drafts/{draftId}/retry")
+    suspend fun retryRecipeDraft(
+        @Header("Authorization") bearer: String,
+        @Path("draftId") draftId: String,
+    ): RecipeDraft
+
+    @GET("api/v1/recipes/search")
+    suspend fun searchRecipes(
+        @Header("Authorization") bearer: String,
+        @Query("q") query: String,
+        @Query("cursor") cursor: String?,
+    ): Page<KitchenRecipeRef>
 }
 
 class RetrofitAuthApi(baseUrl: String, httpClient: OkHttpClient = OkHttpClient()) : AuthApi {
@@ -634,6 +756,55 @@ class RetrofitAuthApi(baseUrl: String, httpClient: OkHttpClient = OkHttpClient()
 
     override suspend fun removeShoppingItem(accessToken: String, itemId: UUID) =
         call { service.removeShoppingItem(bearer(accessToken), itemId.toString()).orThrow() }
+
+    override suspend fun reminders(accessToken: String, cursor: String?) =
+        call { service.reminders(bearer(accessToken), cursor, 50) }
+
+    override suspend fun actOnReminder(
+        accessToken: String,
+        reminderId: UUID,
+        idempotencyKey: UUID,
+        body: ReminderAction,
+    ) = call {
+        service.actOnReminder(bearer(accessToken), reminderId.toString(), idempotencyKey.toString(), body)
+    }
+
+    override suspend fun notificationPreferences(accessToken: String) =
+        call { service.notificationPreferences(bearer(accessToken)) }
+
+    override suspend fun updateNotificationPreferences(
+        accessToken: String,
+        body: NotificationPreferences,
+    ) = call { service.updateNotificationPreferences(bearer(accessToken), body) }
+
+    override suspend fun registerPushDevice(
+        accessToken: String,
+        body: PushDeviceRegistration,
+    ) = call { service.registerPushDevice(bearer(accessToken), body) }
+
+    override suspend fun notificationHistory(accessToken: String, cursor: String?) =
+        call { service.notificationHistory(bearer(accessToken), cursor, 50) }
+
+    override suspend fun recipeDrafts(accessToken: String, cursor: String?) =
+        call { service.recipeDrafts(bearer(accessToken), cursor, 50) }
+
+    override suspend fun updateRecipeDraft(
+        accessToken: String,
+        draftId: UUID,
+        body: RecipePayload,
+    ) = call { service.updateRecipeDraft(bearer(accessToken), draftId.toString(), body) }
+
+    override suspend fun confirmRecipeDraft(accessToken: String, draftId: UUID) =
+        call { service.confirmRecipeDraft(bearer(accessToken), draftId.toString()) }
+
+    override suspend fun retryRecipeDraft(accessToken: String, draftId: UUID) =
+        call { service.retryRecipeDraft(bearer(accessToken), draftId.toString()) }
+
+    override suspend fun searchRecipes(
+        accessToken: String,
+        query: String,
+        cursor: String?,
+    ) = call { service.searchRecipes(bearer(accessToken), query, cursor) }
 
     private fun bearer(token: String) = "Bearer $token"
 
