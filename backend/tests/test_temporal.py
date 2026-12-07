@@ -6,8 +6,11 @@ import pytest
 @pytest.mark.parametrize(
     ("phrase", "day"),
     [
-        ("tomorrow", 8), ("next Friday", 11), ("in two weeks", 21),
-        ("завтра", 8), ("через две недели", 21),
+        ("tomorrow", 8),
+        ("next Friday", 11),
+        ("in two weeks", 21),
+        ("завтра", 8),
+        ("через две недели", 21),
     ],
 )
 def test_relative_phrases_use_the_madrid_day_and_keep_provenance(phrase: str, day: int) -> None:
@@ -28,7 +31,9 @@ def test_vague_period_and_date_range_do_not_become_instants() -> None:
     now = datetime(2026, 12, 7, tzinfo=UTC)
     result = resolve("before summer", now=now)
     assert (result.kind, result.local_date, result.end_date) == (
-        "vague", date(2026, 12, 7), date(2027, 6, 1)
+        "vague",
+        date(2026, 12, 7),
+        date(2027, 6, 1),
     )
     assert result.instant is None
     assert result.confidence < 1
@@ -45,7 +50,9 @@ def test_vague_period_and_date_range_do_not_become_instants() -> None:
     ],
 )
 def test_unsafe_calendar_times_are_not_guessed(
-    phrase: str, problem: str, utc_options: tuple[int, ...],
+    phrase: str,
+    problem: str,
+    utc_options: tuple[int, ...],
 ) -> None:
     from app.domains.temporal import resolve
 
@@ -59,7 +66,9 @@ def test_recurring_local_time_keeps_utc_offset_changes_and_exceptions() -> None:
     from app.domains.temporal import Series, occurrences
 
     series = Series(
-        start=date(2027, 3, 21), at=time(9), frequency="weekly",
+        start=date(2027, 3, 21),
+        at=time(9),
+        frequency="weekly",
         exceptions=frozenset({date(2027, 3, 28)}),
     )
     results = occurrences(series, start=date(2027, 3, 21), end=date(2027, 4, 5))
@@ -81,7 +90,8 @@ def test_bare_weekday_on_that_day_does_not_guess_between_this_week_and_next() ->
 
 @pytest.mark.parametrize(("offset", "hour"), [("+02:00", 0), ("+01:00", 1), ("+03:00", None)])
 def test_explicit_offset_can_disambiguate_overlap_but_cannot_invent_an_instant(
-    offset: str, hour: int | None,
+    offset: str,
+    hour: int | None,
 ) -> None:
     from app.domains.temporal import resolve
 

@@ -31,7 +31,8 @@ TIMED_INTENTS = NEEDS_EXACT_TIME | {"task.create", "calendar.cancel", "knowledge
 SERIES_WORDS = compile(
     r"\b(?:every|daily|weekly|monthly|yearly|recurring|кажд\w*|ежедневно|еженедельно|"
     r"ежемесячно|ежегодно|по (?:будням|выходным|понедельникам|вторникам|средам|"
-    r"четвергам|пятницам|субботам|воскресеньям))\b", IGNORECASE,
+    r"четвергам|пятницам|субботам|воскресеньям))\b",
+    IGNORECASE,
 )
 EXTRA_TIME = compile(r"\b[0-9]{1,2}:[0-9]{2}\b")
 ALTERNATIVE_AFTER = compile(r"\s+(?:or|или)\b", IGNORECASE)
@@ -102,7 +103,10 @@ class Assistant:
         )
         prompt = _redact_links(work.reply_to) if work.reply_to is not None else None
         turn = TurnInput(
-            _redact_links(current)[:MAX_INPUT_CHARS], recent, prompt, work.received_at or timestamp,
+            _redact_links(current)[:MAX_INPUT_CHARS],
+            recent,
+            prompt,
+            work.received_at or timestamp,
             work.timezone,
         )
         extracted = await self.provider.extract(turn)
@@ -113,18 +117,25 @@ class Assistant:
             if error:
                 russian = search(r"[А-Яа-яЁё]", turn.text)
                 if error == "date_without_action":
-                    question = ("Что вы хотите сделать в это время?" if russian else
-                                "What would you like to do about that time?")
-                elif any(item and item.problem in {"ambiguous_time", "offset_mismatch"}
-                         for item in temporal):
+                    question = (
+                        "Что вы хотите сделать в это время?"
+                        if russian
+                        else "What would you like to do about that time?"
+                    )
+                elif any(
+                    item and item.problem in {"ambiguous_time", "offset_mismatch"}
+                    for item in temporal
+                ):
                     question = (
                         "Укажите дату и время со смещением UTC, например UTC+01:00."
-                        if russian else "Please include the date, time, and UTC offset."
+                        if russian
+                        else "Please include the date, time, and UTC offset."
                     )
                 else:
                     question = (
                         "Укажите дату и время в одном сообщении, пожалуйста."
-                        if russian else "Could you include both the date and time in one message?"
+                        if russian
+                        else "Could you include both the date and time in one message?"
                     )
                 result = AssistantReply(question, asks=True)
         record = {
@@ -161,8 +172,7 @@ def _time_proposals(
                 )
                 remaining = f"{before} {after}"
         competing_time = bool(
-            EXTRA_TIME.search(remaining) or adjacent_alternative
-            or SERIES_WORDS.search(turn.text)
+            EXTRA_TIME.search(remaining) or adjacent_alternative or SERIES_WORDS.search(turn.text)
         )
         for intent in output.intents:
             phrase = intent.temporal_phrase

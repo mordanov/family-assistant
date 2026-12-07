@@ -147,23 +147,47 @@ async def test_provider_input_strips_link_credentials_but_does_not_rewrite_captu
 @pytest.mark.parametrize(
     ("text", "phrase", "intent_name", "problem", "expected_instant"),
     [
-        ("Remind me to call tomorrow at 09:00", "tomorrow at 09:00", "reminder.create",
-         None, "2026-12-08T08:00:00Z"),
+        (
+            "Remind me to call tomorrow at 09:00",
+            "tomorrow at 09:00",
+            "reminder.create",
+            None,
+            "2026-12-08T08:00:00Z",
+        ),
         ("Remind me to call tomorrow", "tomorrow", "reminder.create", "ambiguous_time", None),
         ("Remind me to call", None, "reminder.create", "ambiguous_time", None),
-        ("Schedule a lesson at 09:00", "tomorrow at 09:00", "calendar.create",
-         "unquoted_time", None),
-        ("Remind me tomorrow at 08:00 or 15:00", "tomorrow at 08:00", "reminder.create",
-         "ambiguous_time", None),
-        ("Remind me every Friday at 15:00", "Friday at 15:00", "reminder.create",
-         "ambiguous_time", None),
+        (
+            "Schedule a lesson at 09:00",
+            "tomorrow at 09:00",
+            "calendar.create",
+            "unquoted_time",
+            None,
+        ),
+        (
+            "Remind me tomorrow at 08:00 or 15:00",
+            "tomorrow at 08:00",
+            "reminder.create",
+            "ambiguous_time",
+            None,
+        ),
+        (
+            "Remind me every Friday at 15:00",
+            "Friday at 15:00",
+            "reminder.create",
+            "ambiguous_time",
+            None,
+        ),
         ("Before summer.", "Before summer", "task.create", "date_without_action", None),
         ("Choose a destination before summer", "before summer", "idea.create", None, None),
     ],
 )
 async def test_temporal_proposals_use_backend_anchor_and_keep_clarification_private(
-    tmp_path: Path, text: str, phrase: str | None, intent_name: str,
-    problem: str | None, expected_instant: str | None,
+    tmp_path: Path,
+    text: str,
+    phrase: str | None,
+    intent_name: str,
+    problem: str | None,
+    expected_instant: str | None,
 ) -> None:
     from uuid import uuid4
 
@@ -180,14 +204,24 @@ async def test_temporal_proposals_use_backend_anchor_and_keep_clarification_priv
 
         async def extract(self, turn: TurnInput) -> Extraction:
             assert turn.now == anchor
-            return Extraction.model_validate({
-                "mode": "propose", "reply": "An action to review.", "options": [],
-                "target_seq": None,
-                "intents": [{
-                    "intent": intent_name, "subject": "Example", "detail": None, "confidence": 1,
-                    "referenced_seq": None, "temporal_phrase": phrase,
-                }],
-            })
+            return Extraction.model_validate(
+                {
+                    "mode": "propose",
+                    "reply": "An action to review.",
+                    "options": [],
+                    "target_seq": None,
+                    "intents": [
+                        {
+                            "intent": intent_name,
+                            "subject": "Example",
+                            "detail": None,
+                            "confidence": 1,
+                            "referenced_seq": None,
+                            "temporal_phrase": phrase,
+                        }
+                    ],
+                }
+            )
 
     assistant = Assistant(
         Provider(), tmp_path, extraction_model="mock-text", transcription_model="mock-audio"

@@ -12,20 +12,46 @@ DEFAULT_ZONE = "Europe/Madrid"
 RESOLVER_VERSION = "temporal-v1"
 Kind = Literal["date", "instant", "range", "vague", "unresolved"]
 Problem = Literal[
-    "ambiguous_date", "ambiguous_time", "nonexistent_time", "unsupported", "invalid_date",
+    "ambiguous_date",
+    "ambiguous_time",
+    "nonexistent_time",
+    "unsupported",
+    "invalid_date",
     "offset_mismatch",
 ]
 Frequency = Literal["daily", "weekly", "monthly", "yearly"]
 DAY = timedelta(days=1)
 WEEKDAYS = (
-    ("monday", "понедельник"), ("tuesday", "вторник"), ("wednesday", "среду"),
-    ("thursday", "четверг"), ("friday", "пятницу"), ("saturday", "субботу"),
+    ("monday", "понедельник"),
+    ("tuesday", "вторник"),
+    ("wednesday", "среду"),
+    ("thursday", "четверг"),
+    ("friday", "пятницу"),
+    ("saturday", "субботу"),
     ("sunday", "воскресенье"),
 )
-OFFSETS = {"today": 0, "tomorrow": 1, "yesterday": -1, "послезавтра": 2,
-           "сегодня": 0, "завтра": 1, "вчера": -1, "day after tomorrow": 2}
-NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "один": 1, "одну": 1,
-           "два": 2, "две": 2, "три": 3, "четыре": 4}
+OFFSETS = {
+    "today": 0,
+    "tomorrow": 1,
+    "yesterday": -1,
+    "послезавтра": 2,
+    "сегодня": 0,
+    "завтра": 1,
+    "вчера": -1,
+    "day after tomorrow": 2,
+}
+NUMBERS = {
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "один": 1,
+    "одну": 1,
+    "два": 2,
+    "две": 2,
+    "три": 3,
+    "четыре": 4,
+}
 RANGE = re.compile(r"(?:from (.+?) (?:to|through) (.+)|с (.+?) по (.+))")
 AT_TIME = re.compile(
     r"(?:(.+?)(?: at | в |t| ))?([0-9]{1,2}:[0-9]{2})(?:\s*(am|pm))?"
@@ -99,7 +125,7 @@ def _day(phrase: str, today: date) -> date | None:
         if amount is not None:
             return today + DAY * amount * (7 if unit.startswith(("week", "недел")) else 1)
     prefix = NEXT.match(phrase)
-    weekday = phrase[prefix.end():] if prefix else phrase
+    weekday = phrase[prefix.end() :] if prefix else phrase
     for index, names in enumerate(WEEKDAYS):
         if weekday in names:
             distance = (index - today.weekday()) % 7
@@ -110,7 +136,10 @@ def _day(phrase: str, today: date) -> date | None:
 
 
 def resolve(
-    phrase: str, *, now: datetime | None = None, timezone: str = DEFAULT_ZONE,
+    phrase: str,
+    *,
+    now: datetime | None = None,
+    timezone: str = DEFAULT_ZONE,
 ) -> Resolution:
     """An exclusive end date bounds ranges; a calendar date never implies midnight."""
     anchor = now if now is not None else utcnow()
@@ -165,15 +194,30 @@ def resolve(
                 candidates = (local.instant,) if local.instant is not None else local.alternatives
                 for candidate in candidates:
                     if candidate.astimezone(zone).utcoffset() == offset:
-                        return Resolution(phrase, timezone, anchor, "instant", day, at,
-                                          instant=candidate)
+                        return Resolution(
+                            phrase, timezone, anchor, "instant", day, at, instant=candidate
+                        )
                 return Resolution(
-                    phrase, timezone, anchor, "unresolved", day, at,
-                    alternatives=local.alternatives, problem="offset_mismatch", confidence=0,
+                    phrase,
+                    timezone,
+                    anchor,
+                    "unresolved",
+                    day,
+                    at,
+                    alternatives=local.alternatives,
+                    problem="offset_mismatch",
+                    confidence=0,
                 )
             return Resolution(
-                phrase, timezone, anchor, "unresolved" if local.problem else "instant", day, at,
-                instant=local.instant, alternatives=local.alternatives, problem=local.problem,
+                phrase,
+                timezone,
+                anchor,
+                "unresolved" if local.problem else "instant",
+                day,
+                at,
+                instant=local.instant,
+                alternatives=local.alternatives,
+                problem=local.problem,
                 confidence=0 if local.problem else 1,
             )
         if day := _day(text, today):
@@ -229,9 +273,8 @@ def _matches(series: Series, day: date) -> bool:
         return elapsed % series.interval == 0
     if series.frequency == "weekly":
         week = (elapsed + series.start.weekday()) // 7
-        return (
-            week % series.interval == 0
-            and day.weekday() in (series.weekdays or {series.start.weekday()})
+        return week % series.interval == 0 and day.weekday() in (
+            series.weekdays or {series.start.weekday()}
         )
     months = (day.year - series.start.year) * 12 + day.month - series.start.month
     interval = series.interval * (12 if series.frequency == "yearly" else 1)
