@@ -15,6 +15,7 @@ android/local.properties
 *.keystore
 .idea/
 .DS_Store
+.worktrees/
 
 # Admin Web
 admin-web/node_modules/
