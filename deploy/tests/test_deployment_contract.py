@@ -1,8 +1,10 @@
 import contextlib
 import importlib.util
 import io
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -287,6 +289,131 @@ class DeploymentContractTests(unittest.TestCase):
             with self.subTest(setting=setting):
                 self.assertIn(setting, api_env)
                 self.assertNotIn(setting.split(":", 1)[0], worker_env)
+
+
+class ProductionRollbackRehearsalTests(unittest.TestCase):
+    previous_image = "ghcr.io/acme/miveralta-assistant-backend@sha256:" + "a" * 64
+    candidate_image = "ghcr.io/acme/miveralta-assistant-backend@sha256:" + "b" * 64
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory(prefix="miv25-rollback-test-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.bin_dir = self.root / "bin"
+        self.bin_dir.mkdir()
+        self.web_folders = self.root / "web-folders"
+        self.web_folders.mkdir()
+        (self.web_folders / "docker-compose.yaml").write_text("services: {}\n")
+        self.log_file = self.root / "commands.log"
+        self._write_executable(
+            "docker",
+            f"""#!/usr/bin/env bash
+set -eu
+if [[ "$1" == "compose" && "$*" == *" config --format json"* ]]; then
+  cat <<'JSON'
+{{"services":{{
+  "assistant-api":{{"image":"{self.previous_image}"}},
+  "assistant-worker":{{"image":"{self.previous_image}"}},
+  "assistant-scheduler":{{"image":"{self.previous_image}"}},
+  "assistant-migrate":{{"image":"{self.previous_image}"}}
+}}}}
+JSON
+  exit 0
+fi
+if [[ "$1" == "compose" ]]; then
+  printf 'ARGS=%s IMAGE=%s\\n' "$*" "${{ASSISTANT_IMAGE:-unset}}" >> "$MIV25_LOG"
+  if [[ "$*" == *" run --rm --no-deps assistant-migrate"* &&
+        "${{MIV25_FAIL_MIGRATION:-0}}" == "1" ]]; then
+    exit 23
+  fi
+  if [[ "$*" == *" ps -q "* ]]; then
+    printf '%s\\n' "stub-container"
+  fi
+  exit 0
+fi
+if [[ "$1" == "inspect" ]]; then
+  printf '%s\\n' "healthy"
+fi
+""",
+        )
+        self._write_executable(
+            "curl",
+            """#!/usr/bin/env bash
+if [[ "${MIV25_FAIL_HTTP:-0}" == "1" ]]; then
+  exit 1
+fi
+exit 0
+""",
+        )
+        self._write_executable("sleep", "#!/usr/bin/env bash\nexit 0\n")
+
+    def _write_executable(self, name: str, content: str) -> None:
+        path = self.bin_dir / name
+        path.write_text(content)
+        path.chmod(0o755)
+
+    def _run(
+        self,
+        *,
+        fail_migration: bool,
+        fail_http: bool,
+        rollback_compatible: bool,
+    ) -> tuple[subprocess.CompletedProcess[str], str]:
+        env = os.environ.copy()
+        env.update(
+            {
+                "PATH": f"{self.bin_dir}:{env['PATH']}",
+                "MIV25_LOG": str(self.log_file),
+                "MIV25_FAIL_MIGRATION": "1" if fail_migration else "0",
+                "MIV25_FAIL_HTTP": "1" if fail_http else "0",
+            }
+        )
+        result = subprocess.run(
+            [
+                "bash",
+                str(ROOT / "deploy/scripts/production-remote.sh"),
+                str(self.web_folders),
+                self.candidate_image,
+                "true" if rollback_compatible else "false",
+            ],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        return result, self.log_file.read_text()
+
+    def test_migration_failure_restores_previous_image_when_compatible(self) -> None:
+        result, log = self._run(
+            fail_migration=True,
+            fail_http=False,
+            rollback_compatible=True,
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Previous Assistant image restored and verified.", result.stderr)
+        self.assertTrue(
+            any(
+                " up -d --no-deps --force-recreate " in line
+                and f"IMAGE={self.previous_image}" in line
+                for line in log.splitlines()
+            ),
+            log,
+        )
+
+    def test_post_migration_health_failure_halts_without_compatible_rollback(self) -> None:
+        result, log = self._run(
+            fail_migration=False,
+            fail_http=True,
+            rollback_compatible=False,
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("operator recovery is required", result.stderr)
+        self.assertIn("stop assistant-api assistant-worker assistant-scheduler", log)
+        self.assertNotIn(self.previous_image, log)
 
 
 if __name__ == "__main__":
