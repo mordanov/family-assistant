@@ -125,3 +125,10 @@ The Android owner-scoped view model also loads notification preferences/history/
 **Transformations:** The rehearsal refuses Docker endpoint overrides and pins a local socket before creating uniquely named resources. It writes and dumps a synthetic database probe, streams an attachment tar archive through Docker stdin/stdout, and archives/restores a dummy config while checking bytes and mode. It verifies the restore results and removes only its own container and volumes in `finally`. The release job supplies the signing key/password through GitHub secrets, sets the version from the workflow run number, verifies the APK signature, and uploads a 90-day artifact. The image job bundles that APK into Admin Web's static assets; staging checks the downloaded ZIP contains a non-empty Android manifest. No application or production config, family data, provider credential, or notification job enters either flow.\
 **Shape at each step:** Synthetic row/file/config → temporary DB dump, tar stream and config archive → isolated restore checks → cleanup; GitHub signing secrets + Android source → signed versioned APK artifact → backend image static asset → login-page download link and QR code.\
 **Source:** `deploy/scripts/backup_restore_rehearsal.py`; `android/app/build.gradle.kts`; `deploy/runbooks/miv25-release-proof.md`.
+
+## Android update discovery
+
+**Source:** The signed APK's package metadata, extracted by the `main` release job.\
+**Sink:** A non-blocking prompt in the Android release app and, on consent, the browser's existing APK download on the configured HTTPS server.\
+**Transformations:** The immutable backend image serves the APK and its `android-release.json` together. Staging requires both to be readable and well formed. Android reads the public metadata without session credentials and compares its `version_code` with the installed version; failures leave startup unaffected. The browser opens a fixed same-origin APK URL and Android handles installation.\
+**Source:** `.github/workflows/build-deploy.yml`; `deploy/scripts/staging.py`; `android/app/src/main/java/ru/miveralta/assistant/AndroidUpdates.kt`.

@@ -17,6 +17,10 @@ An enrolled Android installation associated with a user, with status and device-
 _Avoid_: Client
 <!-- source: backend/app/domains/identity/models.py:66-85 -->
 
+**Android release**:
+A signed Family Assistant APK distributed by the Assistant server. Its numeric version code determines whether the installed app can offer it as an update.
+<!-- source: android/app/src/main/java/ru/miveralta/assistant/AndroidUpdates.kt; .github/workflows/build-deploy.yml -->
+
 **Enrollment request**:
 A time-limited request to add a user or device to a family, with pending, approved, rejected, expired or cancelled status.
 _Avoid_: Invitation

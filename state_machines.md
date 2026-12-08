@@ -2,6 +2,12 @@
 
 > Entity lifecycles. What states exist, how transitions happen, what guards them.
 
+## Android update prompt
+
+**Initial:** Hidden while checking at launch.\
+**Transitions:** Hidden → offered only for valid metadata with a newer version code. Offline, invalid or older responses leave it hidden. Offered → hidden for this launch on dismissal or browser handoff; a failed browser handoff leaves the offer open for retry. Android owns installation.\
+**Source:** `android/app/src/main/java/ru/miveralta/assistant/{AndroidUpdates,MainActivity}.kt`.
+
 ## Enrollment request
 
 **States:** pending, approved, rejected, expired, cancelled\

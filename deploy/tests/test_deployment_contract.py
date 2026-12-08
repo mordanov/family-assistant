@@ -8,7 +8,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/build-deploy.yml"
@@ -155,7 +155,10 @@ class DeploymentContractTests(unittest.TestCase):
             patch.object(
                 staging.urllib.request,
                 "urlopen",
-                return_value=io.BytesIO(self._make_apk_archive()),
+                side_effect=[
+                    io.BytesIO(self._make_apk_archive()),
+                    io.BytesIO(b'{"version_code": 124, "version_name": "0.1.124"}'),
+                ],
             ) as download_apk,
             patch.object(staging.sys, "argv", ["staging.py", IMAGE_REFERENCE]),
             patch.dict(
@@ -172,9 +175,12 @@ class DeploymentContractTests(unittest.TestCase):
         ):
             self.assertEqual(staging.main(), 0)
 
-        download_apk.assert_called_once_with(
-            "http://127.0.0.1:49152/admin/miveralta-assistant.apk",
-            timeout=10,
+        self.assertEqual(
+            download_apk.call_args_list,
+            [
+                call("http://127.0.0.1:49152/admin/miveralta-assistant.apk", timeout=10),
+                call("http://127.0.0.1:49152/admin/android-release.json", timeout=10),
+            ],
         )
         project_names = [
             command[command.index("--project-name") + 1]
@@ -241,6 +247,19 @@ class DeploymentContractTests(unittest.TestCase):
         ):
             self.assertEqual(staging.main(), 1)
             self.assertEqual(staging.main(), 1)
+
+    def test_staging_rejects_apk_without_valid_version_metadata(self) -> None:
+        for metadata in (b"<html>Admin login</html>", b'{"version_code": true,"version_name":"1"}'):
+            with (
+                self.subTest(metadata=metadata),
+                patch.object(
+                    staging.urllib.request,
+                    "urlopen",
+                    side_effect=[io.BytesIO(self._make_apk_archive()), io.BytesIO(metadata)],
+                ),
+                self.assertRaisesRegex(RuntimeError, "Android release metadata"),
+            ):
+                staging.verify_android_download("http://127.0.0.1:49152")
 
     def test_local_staging_rejects_a_remote_docker_endpoint_before_compose(self) -> None:
         commands: list[list[str]] = []

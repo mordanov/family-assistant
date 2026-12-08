@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import secrets
@@ -189,6 +190,22 @@ def verify_android_download(base_url: str) -> None:
                 raise RuntimeError("Staging Android APK has an empty AndroidManifest.xml.")
     except zipfile.BadZipFile as error:
         raise RuntimeError("Staging Android APK is not a valid ZIP archive.") from error
+
+    metadata_url = f"{base_url}/admin/android-release.json"
+    try:
+        with urllib.request.urlopen(metadata_url, timeout=10) as response:  # noqa: S310
+            release = json.load(response)
+    except (OSError, ValueError) as error:
+        raise RuntimeError("Staging Android release metadata is unavailable or invalid.") from error
+    if (
+        not isinstance(release, dict)
+        or type(release.get("version_code")) is not int
+        or not 0 < release["version_code"] <= 2_147_483_647
+        or not isinstance(release.get("version_name"), str)
+        or not release["version_name"].strip()
+        or len(release["version_name"]) > 80
+    ):
+        raise RuntimeError("Staging Android release metadata is invalid.")
 
 
 def main() -> int:
