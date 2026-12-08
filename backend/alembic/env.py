@@ -7,11 +7,14 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.core.config import get_settings
 from app.domains.capture import attachment_models as _attachment_models  # noqa: F401
 from app.domains.capture import models as _capture_models  # noqa: F401
+from app.domains.google import models as _google_models  # noqa: F401
 from app.domains.ideas import models as _idea_models  # noqa: F401
 from app.domains.identity import models as _identity_models  # noqa: F401
 from app.domains.jobs import models as _jobs_models  # noqa: F401
 from app.domains.knowledge import models as _knowledge_models  # noqa: F401
+from app.domains.movies import models as _movie_models  # noqa: F401
 from app.domains.notifications import models as _notification_models  # noqa: F401
+from app.domains.privacy import models as _privacy_models  # noqa: F401
 from app.domains.probe import models as _probe_models  # noqa: F401
 from app.domains.recipes import models as _recipe_models  # noqa: F401
 from app.domains.shopping import models as _shopping_models  # noqa: F401

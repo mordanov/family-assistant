@@ -7,11 +7,10 @@ import pytest
 from pydantic import ValidationError
 
 from app.api.v1.schemas.notifications import NotificationPreferencePatch, ReminderCreate
+from app.domains.movies.contracts import MovieSafeAddRequest, MovieSafeAddResult
 from app.domains.recipes.contracts import (
     KitchenRecipeRef,
     KitchenRecipeWireRecipe,
-    MovieSafeAddRequest,
-    MovieSafeAddResult,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures" / "partners"
@@ -75,3 +74,15 @@ def test_partner_contract_rejects_malformed_response_and_unknown_fields() -> Non
                 "untrusted_title": "must not be accepted",
             }
         )
+
+
+def test_movie_contract_uses_catalog_category_values() -> None:
+    with pytest.raises(ValidationError):
+        MovieSafeAddRequest(tmdb_id=550, tmdb_type="movie", category="film")
+
+    request = MovieSafeAddRequest(
+        tmdb_id=550,
+        tmdb_type="movie",
+        category="family_movie",
+    )
+    assert request.category == "family_movie"

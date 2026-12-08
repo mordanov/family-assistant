@@ -15,6 +15,7 @@ from app.core.logging import configure_logging
 from app.domains.capture.assistant import Assistant
 from app.domains.capture.processing import Processor, intake, process_once, schedule_once
 from app.domains.capture.service import reprocess
+from app.domains.google.client import GoogleClient
 from app.domains.identity.content_access import ContentAccess
 from app.domains.jobs.models import Job
 from app.domains.knowledge.embeddings import (
@@ -30,6 +31,14 @@ from app.domains.notifications.delivery import (
     process_delivery_once,
     schedule_due_reminders,
 )
+from app.domains.privacy.processing import (
+    GoogleCredentialRevoker,
+    process_retention_once,
+    schedule_retention_once,
+)
+from app.domains.privacy.processing import (
+    process_once as process_privacy_once,
+)
 from app.infrastructure.db import Database
 from app.infrastructure.openai_capture import OpenAICapture, OpenAIEmbedding
 
@@ -44,6 +53,8 @@ async def _loop(
     embedding_provider: EmbeddingProvider | None = None,
     embedding_model: str | None = None,
     push_sender: PushSender | None = None,
+    privacy_settings: Settings | None = None,
+    privacy_google_provider: GoogleCredentialRevoker | None = None,
 ) -> None:
     step = (
         partial(process_once, processor=processor, timeout_seconds=45, lease_seconds=60)
@@ -56,6 +67,8 @@ async def _loop(
             if mode == "scheduler":
                 async with database.sessionmaker.begin() as db:
                     count += await schedule_due_reminders(db)
+                    if privacy_settings is not None:
+                        await schedule_retention_once(db)
             if mode == "worker" and embedding_provider is not None and embedding_model is not None:
                 async with database.sessionmaker.begin() as db:
                     count += await schedule_index_once(db, embedding_model)
@@ -64,6 +77,13 @@ async def _loop(
                 )
             if mode == "worker":
                 count += int(await process_delivery_once(database, push_sender))
+                if privacy_settings is not None:
+                    count += int(
+                        await process_privacy_once(
+                            database, privacy_settings, privacy_google_provider
+                        )
+                    )
+                    count += int(await process_retention_once(database, privacy_settings))
             await asyncio.to_thread(HEARTBEAT.touch, mode=0o600)
         except Exception as exc:
             logger.error(
@@ -76,63 +96,84 @@ async def _loop(
 
 
 async def _worker(database: Database, settings: Settings) -> None:
+    google_http = httpx.AsyncClient(timeout=10, trust_env=False)
+    google_secret = (
+        settings.google_oauth_client_secret.get_secret_value()
+        if settings.google_oauth_client_secret
+        else ""
+    )
+    google_provider = GoogleClient(
+        google_http, settings.google_oauth_client_id or "", google_secret
+    )
     has_external_worker = (
         settings.ai_enabled or settings.embeddings_enabled or settings.fcm_project_id is not None
     )
-    if not has_external_worker:
-        await _loop(database, "worker")
-        return
-    processor: Processor = intake
-    embedding_provider = None
-    push_sender = None
-    key = settings.openai_api_key
-    if settings.ai_enabled:
-        assert key
-        extraction = settings.openai_extraction_model
-        transcription = settings.openai_transcription_model
-        assert extraction and transcription
-    else:
-        extraction = transcription = None
-    if settings.embeddings_enabled:
-        embedding_model = settings.openai_embedding_model
-        assert embedding_model
-    else:
-        embedding_model = None
-    async with httpx.AsyncClient(
-        base_url="https://api.openai.com/v1/",
-        timeout=35,
-        trust_env=False,
-    ) as client:
-        if settings.embeddings_enabled:
-            assert embedding_model
-            assert key
-            embedding_provider = OpenAIEmbedding(client, key.get_secret_value(), embedding_model)
+    try:
+        if not has_external_worker:
+            await _loop(
+                database,
+                "worker",
+                privacy_settings=settings,
+                privacy_google_provider=google_provider,
+            )
+            return
+        processor: Processor = intake
+        embedding_provider = None
+        push_sender = None
+        key = settings.openai_api_key
         if settings.ai_enabled:
-            assert extraction and transcription
             assert key
-            adapter = OpenAICapture(client, key.get_secret_value(), extraction, transcription)
-            processor = Assistant(
-                adapter,
-                settings.attachment_dir,
-                extraction_model=extraction,
-                transcription_model=transcription,
+            extraction = settings.openai_extraction_model
+            transcription = settings.openai_transcription_model
+            assert extraction and transcription
+        else:
+            extraction = transcription = None
+        if settings.embeddings_enabled:
+            embedding_model = settings.openai_embedding_model
+            assert embedding_model
+        else:
+            embedding_model = None
+        async with httpx.AsyncClient(
+            base_url="https://api.openai.com/v1/",
+            timeout=35,
+            trust_env=False,
+        ) as client:
+            if settings.embeddings_enabled:
+                assert embedding_model
+                assert key
+                embedding_provider = OpenAIEmbedding(
+                    client, key.get_secret_value(), embedding_model
+                )
+            if settings.ai_enabled:
+                assert extraction and transcription
+                assert key
+                adapter = OpenAICapture(client, key.get_secret_value(), extraction, transcription)
+                processor = Assistant(
+                    adapter,
+                    settings.attachment_dir,
+                    extraction_model=extraction,
+                    transcription_model=transcription,
+                )
+            fcm_project_id = settings.fcm_project_id
+            fcm_access_token = settings.fcm_access_token
+            if fcm_project_id is not None and fcm_access_token is not None:
+                push_sender = FcmPushSender(
+                    client,
+                    fcm_project_id,
+                    fcm_access_token.get_secret_value(),
+                )
+            await _loop(
+                database,
+                "worker",
+                processor,
+                embedding_provider,
+                embedding_model,
+                push_sender,
+                settings,
+                google_provider,
             )
-        fcm_project_id = settings.fcm_project_id
-        fcm_access_token = settings.fcm_access_token
-        if fcm_project_id is not None and fcm_access_token is not None:
-            push_sender = FcmPushSender(
-                client,
-                fcm_project_id,
-                fcm_access_token.get_secret_value(),
-            )
-        await _loop(
-            database,
-            "worker",
-            processor,
-            embedding_provider,
-            embedding_model,
-            push_sender,
-        )
+    finally:
+        await google_http.aclose()
 
 
 async def _run(args: argparse.Namespace) -> None:
@@ -144,7 +185,7 @@ async def _run(args: argparse.Namespace) -> None:
             await _worker(database, settings)
             return
         if args.mode == "scheduler":
-            await _loop(database, args.mode)
+            await _loop(database, args.mode, privacy_settings=settings)
             return
         async with database.sessionmaker() as db:
             if args.mode == "dead":

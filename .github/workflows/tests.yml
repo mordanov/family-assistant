@@ -39,6 +39,9 @@ jobs:
       - run: poetry run ruff format --check .
       - run: poetry run mypy app tests scripts
       - run: poetry run pytest -q
+      - run: poetry run alembic check
+        env:
+          MIVERALTA_DATABASE_URL: postgresql+asyncpg://assistant:assistant@localhost:5432/assistant_test
 
   admin-web:
     name: Admin Web UI types, tests, build

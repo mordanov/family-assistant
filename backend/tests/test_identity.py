@@ -133,7 +133,7 @@ async def enrolled_device(
         ("/interactions", 200),
         ("/interactions/{id}", 404),
         ("/actions", 200),
-        ("/integrations", 501),
+        ("/integrations", 200),
     ],
 )
 async def test_content_routes_require_active_member_session(
@@ -150,9 +150,6 @@ async def test_content_routes_require_active_member_session(
     headers = bearer(member["access_token"])
     response = await env.member.get(url, headers=headers)
     assert response.status_code == authenticated_status
-    if authenticated_status == 501:
-        assert response.json()["error"]["code"] == "not_implemented"
-
     assert (await env.member.post(f"{API}/auth/logout", headers=headers)).status_code == 204
     revoked = await env.member.get(url, headers=headers)
     assert revoked.status_code == 401

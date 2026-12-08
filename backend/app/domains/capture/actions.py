@@ -951,6 +951,7 @@ async def execute_domain_intents(
         "shopping.add",
         "shopping.complete",
         "reminder.create",
+        "movie.add",
         "recipe.save",
     }
     relevant = [
@@ -1048,7 +1049,19 @@ async def execute_domain_intents(
         if source.visibility != "family" and visibility == "family":
             visibility = "private"
 
-        if intent.intent == "idea.create":
+        if intent.intent == "movie.add":
+            summaries.append(
+                (
+                    f"Open Movies from the menu to search “{intent.subject}”, choose the exact "
+                    "film or series, and confirm the add. I haven't added it yet."
+                )
+                if not russian
+                else (
+                    f"Откройте раздел «Фильмы» в меню, найдите «{intent.subject}», выберите "
+                    "точный вариант и подтвердите добавление. Пока ничего не добавлено."
+                )
+            )
+        elif intent.intent == "idea.create":
             trip_ids: list[UUID] = []
             if intent.trip_reference:
                 trips = await trip_service.page(db, access, None, 100)

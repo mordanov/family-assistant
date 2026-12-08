@@ -1,5 +1,4 @@
 from typing import Literal
-from uuid import UUID
 
 from pydantic import AnyHttpUrl, Field
 
@@ -51,16 +50,3 @@ class KitchenRecipeDetails(ApiModel):
 
 
 KitchenRecipePage = Page[KitchenRecipeRef]
-
-
-class MovieSafeAddRequest(ApiModel):
-    tmdb_id: int = Field(gt=0)
-    tmdb_type: Literal["movie", "tv"]
-    category: str = Field(min_length=1, max_length=80)
-    cartoon_subtype: str | None = Field(default=None, max_length=80)
-
-
-class MovieSafeAddResult(ApiModel):
-    media_id: UUID
-    created: bool
-    canonical_url: AnyHttpUrl

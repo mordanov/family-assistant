@@ -2,6 +2,7 @@ package ru.miveralta.assistant.api
 
 import java.io.IOException
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.util.UUID
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -34,6 +35,16 @@ import ru.miveralta.assistant.api.model.EnrollmentCreateRequest
 import ru.miveralta.assistant.api.model.EnrollmentStatusResponse
 import ru.miveralta.assistant.api.model.ErrorEnvelope
 import ru.miveralta.assistant.api.model.FamilyMember
+import ru.miveralta.assistant.api.model.GoogleCalendar
+import ru.miveralta.assistant.api.model.GoogleCalendarAction
+import ru.miveralta.assistant.api.model.GoogleCalendarActionCreate
+import ru.miveralta.assistant.api.model.GoogleCalendarActionResolve
+import ru.miveralta.assistant.api.model.GoogleCalendarEvent
+import ru.miveralta.assistant.api.model.GoogleCalendarPermissions
+import ru.miveralta.assistant.api.model.GoogleConnectResponse
+import ru.miveralta.assistant.api.model.GoogleConnectionDetail
+import ru.miveralta.assistant.api.model.GoogleIntegrationStatus
+import ru.miveralta.assistant.api.model.GoogleCallbackRedemption
 import ru.miveralta.assistant.api.model.Idea
 import ru.miveralta.assistant.api.model.IdeaCreate
 import ru.miveralta.assistant.api.model.IdeaPatch
@@ -57,6 +68,10 @@ import ru.miveralta.assistant.api.model.Reminder
 import ru.miveralta.assistant.api.model.ReminderAction
 import ru.miveralta.assistant.api.model.RecipeDraft
 import ru.miveralta.assistant.api.model.RecipePayload
+import ru.miveralta.assistant.api.model.MovieConfirmation
+import ru.miveralta.assistant.api.model.MovieConfirmationResolve
+import ru.miveralta.assistant.api.model.MovieSafeAddRequest
+import ru.miveralta.assistant.api.model.MovieSearchResult
 import ru.miveralta.assistant.api.model.KitchenRecipeRef
 import ru.miveralta.assistant.api.model.RecipeRefreshResult
 import ru.miveralta.assistant.api.model.ShoppingItem
@@ -216,6 +231,60 @@ interface AuthApi {
         cursor: String? = null,
     ): Page<KitchenRecipeRef> =
         throw UnsupportedOperationException("searchRecipes is not configured")
+    suspend fun searchMovies(
+        accessToken: String,
+        query: String,
+        language: String = "ru-RU",
+    ): List<MovieSearchResult> =
+        throw UnsupportedOperationException("searchMovies is not configured")
+    suspend fun createMovieConfirmation(
+        accessToken: String,
+        key: UUID,
+        body: MovieSafeAddRequest,
+    ): MovieConfirmation = throw UnsupportedOperationException("createMovieConfirmation is not configured")
+    suspend fun resolveMovieConfirmation(
+        accessToken: String,
+        actionId: UUID,
+        actionDigest: String,
+    ): MovieConfirmation =
+        throw UnsupportedOperationException("resolveMovieConfirmation is not configured")
+    suspend fun cancelMovieConfirmation(accessToken: String, actionId: UUID): MovieConfirmation =
+        throw UnsupportedOperationException("cancelMovieConfirmation is not configured")
+    suspend fun googleConnect(accessToken: String): GoogleConnectResponse =
+        throw UnsupportedOperationException("googleConnect is not configured")
+    suspend fun redeemGoogleCallback(accessToken: String, code: String): GoogleConnectionDetail =
+        throw UnsupportedOperationException("redeemGoogleCallback is not configured")
+    suspend fun googleIntegrationStatus(accessToken: String): GoogleIntegrationStatus =
+        throw UnsupportedOperationException("googleIntegrationStatus is not configured")
+    suspend fun refreshGoogleCalendars(accessToken: String, connectionId: UUID): List<GoogleCalendar> =
+        throw UnsupportedOperationException("refreshGoogleCalendars is not configured")
+    suspend fun updateGoogleCalendarPermissions(
+        accessToken: String,
+        calendarId: UUID,
+        body: GoogleCalendarPermissions,
+    ): GoogleCalendar = throw UnsupportedOperationException("updateGoogleCalendarPermissions is not configured")
+    suspend fun disconnectGoogleConnection(accessToken: String, connectionId: UUID): Unit =
+        throw UnsupportedOperationException("disconnectGoogleConnection is not configured")
+    suspend fun googleCalendarEvents(
+        accessToken: String,
+        calendarId: UUID,
+        timeMin: OffsetDateTime,
+        timeMax: OffsetDateTime,
+        query: String? = null,
+    ): List<GoogleCalendarEvent> =
+        throw UnsupportedOperationException("googleCalendarEvents is not configured")
+    suspend fun createGoogleCalendarAction(
+        accessToken: String,
+        idempotencyKey: UUID,
+        body: GoogleCalendarActionCreate,
+    ): GoogleCalendarAction =
+        throw UnsupportedOperationException("createGoogleCalendarAction is not configured")
+    suspend fun resolveGoogleCalendarAction(
+        accessToken: String,
+        actionId: UUID,
+        actionDigest: String,
+    ): GoogleCalendarAction =
+        throw UnsupportedOperationException("resolveGoogleCalendarAction is not configured")
 }
 
 private interface AuthService {
@@ -567,6 +636,89 @@ private interface AuthService {
         @Query("q") query: String,
         @Query("cursor") cursor: String?,
     ): Page<KitchenRecipeRef>
+
+    @GET("api/v1/movies/search")
+    suspend fun searchMovies(
+        @Header("Authorization") bearer: String,
+        @Query("q") query: String,
+        @Query("language") language: String,
+    ): List<MovieSearchResult>
+
+    @POST("api/v1/movies/confirmations")
+    suspend fun createMovieConfirmation(
+        @Header("Authorization") bearer: String,
+        @Header("Idempotency-Key") key: String,
+        @Body body: MovieSafeAddRequest,
+    ): MovieConfirmation
+
+    @POST("api/v1/movies/confirmations/{actionId}/resolve")
+    suspend fun resolveMovieConfirmation(
+        @Header("Authorization") bearer: String,
+        @Path("actionId") actionId: String,
+        @Body body: MovieConfirmationResolve,
+    ): MovieConfirmation
+
+    @DELETE("api/v1/movies/confirmations/{actionId}")
+    suspend fun cancelMovieConfirmation(
+        @Header("Authorization") bearer: String,
+        @Path("actionId") actionId: String,
+    ): MovieConfirmation
+
+    @POST("api/v1/integrations/google/connect")
+    suspend fun googleConnect(@Header("Authorization") bearer: String): GoogleConnectResponse
+
+    @POST("api/v1/integrations/google/callback/redeem")
+    suspend fun redeemGoogleCallback(
+        @Header("Authorization") bearer: String,
+        @Body body: GoogleCallbackRedemption,
+    ): GoogleConnectionDetail
+
+    @GET("api/v1/integrations/google/status")
+    suspend fun googleIntegrationStatus(
+        @Header("Authorization") bearer: String,
+    ): GoogleIntegrationStatus
+
+    @POST("api/v1/integrations/google/connections/{connectionId}/refresh-calendars")
+    suspend fun refreshGoogleCalendars(
+        @Header("Authorization") bearer: String,
+        @Path("connectionId") connectionId: String,
+    ): List<GoogleCalendar>
+
+    @PATCH("api/v1/integrations/google/calendars/{calendarId}")
+    suspend fun updateGoogleCalendarPermissions(
+        @Header("Authorization") bearer: String,
+        @Path("calendarId") calendarId: String,
+        @Body body: GoogleCalendarPermissions,
+    ): GoogleCalendar
+
+    @DELETE("api/v1/integrations/google/connections/{connectionId}")
+    suspend fun disconnectGoogleConnection(
+        @Header("Authorization") bearer: String,
+        @Path("connectionId") connectionId: String,
+    ): Response<Unit>
+
+    @GET("api/v1/integrations/google/calendars/{calendarId}/events")
+    suspend fun googleCalendarEvents(
+        @Header("Authorization") bearer: String,
+        @Path("calendarId") calendarId: String,
+        @Query("time_min") timeMin: String,
+        @Query("time_max") timeMax: String,
+        @Query("q") query: String?,
+    ): List<GoogleCalendarEvent>
+
+    @POST("api/v1/integrations/google/calendar-actions")
+    suspend fun createGoogleCalendarAction(
+        @Header("Authorization") bearer: String,
+        @Header("Idempotency-Key") key: String,
+        @Body body: GoogleCalendarActionCreate,
+    ): GoogleCalendarAction
+
+    @POST("api/v1/integrations/google/calendar-actions/{actionId}/resolve")
+    suspend fun resolveGoogleCalendarAction(
+        @Header("Authorization") bearer: String,
+        @Path("actionId") actionId: String,
+        @Body body: GoogleCalendarActionResolve,
+    ): GoogleCalendarAction
 }
 
 class RetrofitAuthApi(baseUrl: String, httpClient: OkHttpClient = OkHttpClient()) : AuthApi {
@@ -829,6 +981,94 @@ class RetrofitAuthApi(baseUrl: String, httpClient: OkHttpClient = OkHttpClient()
         query: String,
         cursor: String?,
     ) = call { service.searchRecipes(bearer(accessToken), query, cursor) }
+
+    override suspend fun searchMovies(accessToken: String, query: String, language: String) =
+        call { service.searchMovies(bearer(accessToken), query, language) }
+
+    override suspend fun createMovieConfirmation(
+        accessToken: String,
+        key: UUID,
+        body: MovieSafeAddRequest,
+    ) = call { service.createMovieConfirmation(bearer(accessToken), key.toString(), body) }
+
+    override suspend fun resolveMovieConfirmation(
+        accessToken: String,
+        actionId: UUID,
+        actionDigest: String,
+    ) = call {
+        service.resolveMovieConfirmation(
+            bearer(accessToken),
+            actionId.toString(),
+            MovieConfirmationResolve(actionDigest),
+        )
+    }
+
+    override suspend fun cancelMovieConfirmation(accessToken: String, actionId: UUID) =
+        call { service.cancelMovieConfirmation(bearer(accessToken), actionId.toString()) }
+
+    override suspend fun googleConnect(accessToken: String) =
+        call { service.googleConnect(bearer(accessToken)) }
+
+    override suspend fun redeemGoogleCallback(accessToken: String, code: String) =
+        call { service.redeemGoogleCallback(bearer(accessToken), GoogleCallbackRedemption(code)) }
+
+    override suspend fun googleIntegrationStatus(accessToken: String) =
+        call { service.googleIntegrationStatus(bearer(accessToken)) }
+
+    override suspend fun refreshGoogleCalendars(accessToken: String, connectionId: UUID) =
+        call { service.refreshGoogleCalendars(bearer(accessToken), connectionId.toString()) }
+
+    override suspend fun updateGoogleCalendarPermissions(
+        accessToken: String,
+        calendarId: UUID,
+        body: GoogleCalendarPermissions,
+    ) = call {
+        service.updateGoogleCalendarPermissions(bearer(accessToken), calendarId.toString(), body)
+    }
+
+    override suspend fun disconnectGoogleConnection(accessToken: String, connectionId: UUID) {
+        call { service.disconnectGoogleConnection(bearer(accessToken), connectionId.toString()) }.orThrow()
+    }
+
+    override suspend fun googleCalendarEvents(
+        accessToken: String,
+        calendarId: UUID,
+        timeMin: OffsetDateTime,
+        timeMax: OffsetDateTime,
+        query: String?,
+    ) = call {
+        service.googleCalendarEvents(
+            bearer(accessToken),
+            calendarId.toString(),
+            timeMin.toString(),
+            timeMax.toString(),
+            query,
+        )
+    }
+
+    override suspend fun createGoogleCalendarAction(
+        accessToken: String,
+        idempotencyKey: UUID,
+        body: GoogleCalendarActionCreate,
+    ) = call {
+        service.createGoogleCalendarAction(
+            bearer(accessToken),
+            idempotencyKey.toString(),
+            body,
+        )
+    }
+
+    override suspend fun resolveGoogleCalendarAction(
+        accessToken: String,
+        actionId: UUID,
+        actionDigest: String,
+    ) = call {
+        service.resolveGoogleCalendarAction(
+            bearer(accessToken),
+            actionId.toString(),
+            GoogleCalendarActionResolve(actionDigest),
+        )
+    }
 
     private fun bearer(token: String) = "Bearer $token"
 

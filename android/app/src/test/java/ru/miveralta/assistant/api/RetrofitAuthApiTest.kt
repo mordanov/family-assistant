@@ -1,6 +1,7 @@
 package ru.miveralta.assistant.api
 
 import java.util.UUID
+import java.time.OffsetDateTime
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -15,7 +16,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import ru.miveralta.assistant.api.model.DeviceInfo
 import ru.miveralta.assistant.api.model.EnrollmentCreateRequest
+import ru.miveralta.assistant.api.model.GoogleCalendarPermissions
+import ru.miveralta.assistant.api.model.GoogleCalendarActionCreate
+import ru.miveralta.assistant.api.model.GoogleCalendarActionOperation
+import ru.miveralta.assistant.api.model.GoogleCalendarActionScope
+import ru.miveralta.assistant.api.model.GoogleCalendarActionStatus
+import ru.miveralta.assistant.api.model.GoogleCalendarEvent
+import ru.miveralta.assistant.api.model.GoogleProviderStatus
 import ru.miveralta.assistant.api.model.IdeaCreate
+import ru.miveralta.assistant.api.model.MovieCategory
+import ru.miveralta.assistant.api.model.MovieConfirmationStatus
+import ru.miveralta.assistant.api.model.MovieSafeAddRequest
+import ru.miveralta.assistant.api.model.TMDBType
 import ru.miveralta.assistant.api.model.PushDeviceRegistration
 import ru.miveralta.assistant.api.model.PreparationItemPatch
 import ru.miveralta.assistant.api.model.PreparationStatus
@@ -171,6 +183,233 @@ class RetrofitAuthApiTest {
         val request = server.takeRequest()
         assertEquals("/api/v1/recipe-drafts/$draftId/refresh", request.path)
         assertEquals("Bearer access", request.getHeader("Authorization"))
+    }
+
+    @Test
+    fun movieSearchAndConfirmationUseOwnerScopedRoutesAndIdempotency() = runBlocking {
+        val actionId = UUID.fromString("0193a1b2-0000-7000-8000-000000000042")
+        val mediaId = UUID.fromString("0193a1b2-0000-7000-8000-000000000043")
+        val digest = "a".repeat(64)
+        val stageKey = UUID.fromString("0193a1b2-0000-7000-8000-000000000044")
+        server.enqueue(
+            MockResponse().setBody(
+                """[{"candidate":{"tmdb_id":42,"tmdb_type":"movie","title":"Dune",
+                   "year":2021,"overview":null,"poster_url":null},"existing":null}]""".trimIndent(),
+            ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(201).setBody(
+                """{"id":"$actionId","tmdb_id":42,"tmdb_type":"movie","category":"family_movie",
+                   "cartoon_subtype":null,"status":"pending","action_digest":"$digest",
+                   "expires_at":"2026-12-08T10:15:00Z","result":null,"failure_code":null}"""
+                    .trimIndent(),
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"id":"$actionId","tmdb_id":42,"tmdb_type":"movie","category":"family_movie",
+                   "cartoon_subtype":null,"status":"succeeded","action_digest":"$digest",
+                   "expires_at":"2026-12-08T10:15:00Z",
+                   "result":{"media_id":"$mediaId","created":true,
+                   "canonical_url":"https://movies.example.test/media/$mediaId"},
+                   "failure_code":null}""".trimIndent(),
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"id":"$actionId","tmdb_id":42,"tmdb_type":"movie","category":"family_movie",
+                   "cartoon_subtype":null,"status":"cancelled","action_digest":"$digest",
+                   "expires_at":"2026-12-08T10:15:00Z","result":null,"failure_code":null}"""
+                    .trimIndent(),
+            ),
+        )
+
+        val matches = api.searchMovies("access", "Dune", "en-US")
+        val staged = api.createMovieConfirmation(
+            "access",
+            stageKey,
+            MovieSafeAddRequest(42, TMDBType.MOVIE, MovieCategory.FAMILY_MOVIE),
+        )
+        val confirmed = api.resolveMovieConfirmation("access", actionId, digest)
+        val cancelled = api.cancelMovieConfirmation("access", actionId)
+
+        assertEquals(42, matches.single().candidate.tmdbId)
+        assertEquals("Dune", matches.single().candidate.title)
+        assertEquals(digest, staged.actionDigest)
+        assertEquals(mediaId, confirmed.result?.mediaId)
+        assertEquals(MovieConfirmationStatus.CANCELLED, cancelled.status)
+        assertEquals("/api/v1/movies/search?q=Dune&language=en-US", server.takeRequest().path)
+        val stage = server.takeRequest()
+        assertEquals("/api/v1/movies/confirmations", stage.path)
+        assertEquals("Bearer access", stage.getHeader("Authorization"))
+        assertEquals(stageKey.toString(), stage.getHeader("Idempotency-Key"))
+        assertTrue(stage.body.readUtf8().contains("\"tmdb_type\":\"movie\""))
+        val resolve = server.takeRequest()
+        assertEquals("/api/v1/movies/confirmations/$actionId/resolve", resolve.path)
+        assertEquals("Bearer access", resolve.getHeader("Authorization"))
+        assertTrue(resolve.body.readUtf8().contains("\"action_digest\":\"$digest\""))
+        val cancel = server.takeRequest()
+        assertEquals("/api/v1/movies/confirmations/$actionId", cancel.path)
+        assertEquals("DELETE", cancel.method)
+        assertEquals("Bearer access", cancel.getHeader("Authorization"))
+    }
+
+    @Test
+    fun googleIntegrationUsesAuthenticatedRoutesAndRedeemsOpaqueCallbackCode() = runBlocking {
+        val connectionId = UUID.fromString("0193a1b2-0000-7000-8000-000000000051")
+        val calendarId = UUID.fromString("0193a1b2-0000-7000-8000-000000000052")
+        server.enqueue(
+            MockResponse().setBody(
+                """{"authorization_url":"https://accounts.google.com/o/oauth2/v2/auth",
+                   "expires_at":"2026-12-08T10:15:00Z"}""".trimIndent(),
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"id":"$connectionId","email":"anna@example.test","status":"connected",
+                   "connected_at":"2026-12-08T10:00:00Z",
+                   "calendars":[{"id":"$calendarId","summary":"Family","timezone":"Europe/Madrid",
+                   "access_role":"writer","sharing_enabled":false,"actions_enabled":false,
+                   "can_enable_actions":true}]}""".trimIndent(),
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"provider":"google","status":"connected","connections":[
+                   {"id":"$connectionId","email":"anna@example.test","status":"connected",
+                   "connected_at":"2026-12-08T10:00:00Z"}]}""".trimIndent(),
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """[{"id":"$calendarId","summary":"Family","timezone":"Europe/Madrid",
+                   "access_role":"writer","sharing_enabled":false,"actions_enabled":false,
+                   "can_enable_actions":true}]""".trimIndent(),
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"id":"$calendarId","summary":"Family","timezone":"Europe/Madrid",
+                   "access_role":"writer","sharing_enabled":true,"actions_enabled":true,
+                   "can_enable_actions":true}""".trimIndent(),
+            ),
+        )
+        server.enqueue(MockResponse().setResponseCode(204))
+
+        val start = api.googleConnect("access")
+        val redeemed = api.redeemGoogleCallback("access", "opaque-one-use-code")
+        val status = api.googleIntegrationStatus("access")
+        val calendars = api.refreshGoogleCalendars("access", connectionId)
+        val updated = api.updateGoogleCalendarPermissions(
+            "access",
+            calendarId,
+            GoogleCalendarPermissions(sharingEnabled = true, actionsEnabled = true),
+        )
+        api.disconnectGoogleConnection("access", connectionId)
+
+        assertEquals("https://accounts.google.com/o/oauth2/v2/auth", start.authorizationUrl)
+        assertEquals("anna@example.test", redeemed.email)
+        assertEquals(GoogleProviderStatus.CONNECTED, status.status)
+        assertEquals(calendarId, calendars.single().id)
+        assertTrue(updated.actionsEnabled)
+
+        val connectRequest = server.takeRequest()
+        assertEquals("/api/v1/integrations/google/connect", connectRequest.path)
+        assertEquals("Bearer access", connectRequest.getHeader("Authorization"))
+        assertEquals("POST", connectRequest.method)
+        val redeemRequest = server.takeRequest()
+        assertEquals("/api/v1/integrations/google/callback/redeem", redeemRequest.path)
+        assertEquals("Bearer access", redeemRequest.getHeader("Authorization"))
+        assertTrue(redeemRequest.body.readUtf8().contains("\"code\":\"opaque-one-use-code\""))
+        val statusRequest = server.takeRequest()
+        assertEquals("/api/v1/integrations/google/status", statusRequest.path)
+        val refreshRequest = server.takeRequest()
+        assertEquals(
+            "/api/v1/integrations/google/connections/$connectionId/refresh-calendars",
+            refreshRequest.path,
+        )
+        val permissionRequest = server.takeRequest()
+        assertEquals("/api/v1/integrations/google/calendars/$calendarId", permissionRequest.path)
+        assertEquals("PATCH", permissionRequest.method)
+        val permissionsBody = permissionRequest.body.readUtf8()
+        assertTrue(permissionsBody.contains("\"sharing_enabled\":true"))
+        assertTrue(permissionsBody.contains("\"actions_enabled\":true"))
+        val disconnectRequest = server.takeRequest()
+        assertEquals("/api/v1/integrations/google/connections/$connectionId", disconnectRequest.path)
+        assertEquals("DELETE", disconnectRequest.method)
+    }
+
+    @Test
+    fun googleCalendarSearchAndConfirmedActionUseScopedRoutesAndPreserveLocalOffset() = runBlocking {
+        val calendarId = UUID.fromString("0193a1b2-0000-7000-8000-000000000052")
+        val actionId = UUID.fromString("0193a1b2-0000-7000-8000-000000000053")
+        val digest = "b".repeat(64)
+        server.enqueue(
+            MockResponse().setBody(
+                """[{"event_id":"lesson-1","summary":"Piano lesson",
+                   "start_at":"2027-01-02T10:00:00+01:00","end_at":"2027-01-02T11:00:00+01:00",
+                   "timezone":"Europe/Madrid","etag":"\"lesson-etag\"",
+                   "recurring_event_id":null,"all_day":false}]""".trimIndent(),
+            ),
+        )
+        val actionResponse = """{"id":"$actionId","operation":"create","status":"pending",
+            "action_digest":"$digest","expires_at":"2027-01-02T09:00:00Z",
+            "calendar":{"id":"$calendarId","summary":"Family","timezone":"Europe/Madrid",
+            "access_role":"writer","sharing_enabled":false,"actions_enabled":true,
+            "can_enable_actions":true},"scope":"occurrence","before_event":null,
+            "proposed_summary":"Music lesson","proposed_start_at":"2027-01-02T12:00:00+01:00",
+            "proposed_end_at":"2027-01-02T13:00:00+01:00","proposed_timezone":"Europe/Madrid",
+            "conflicts":[],"result_event":null,"failure_code":null}""".trimIndent()
+        server.enqueue(MockResponse().setResponseCode(201).setBody(actionResponse))
+        server.enqueue(
+            MockResponse().setBody(actionResponse.replace("\"pending\"", "\"succeeded\"")),
+        )
+
+        val events = api.googleCalendarEvents(
+            "access",
+            calendarId,
+            OffsetDateTime.parse("2027-01-02T00:00:00+01:00"),
+            OffsetDateTime.parse("2027-01-03T00:00:00+01:00"),
+            "Piano",
+        )
+        val staged = api.createGoogleCalendarAction(
+            "access",
+            UUID.fromString("0193a1b2-0000-7000-8000-000000000054"),
+            GoogleCalendarActionCreate(
+                calendarId = calendarId,
+                operation = GoogleCalendarActionOperation.CREATE,
+                scope = GoogleCalendarActionScope.OCCURRENCE,
+                summary = "Music lesson",
+                startAt = OffsetDateTime.parse("2027-01-02T12:00:00+01:00"),
+                endAt = OffsetDateTime.parse("2027-01-02T13:00:00+01:00"),
+                timezone = "Europe/Madrid",
+            ),
+        )
+        val confirmed = api.resolveGoogleCalendarAction("access", actionId, digest)
+
+        assertEquals("Piano lesson", events.single().summary)
+        assertEquals("+01:00", events.single().startAt.offset.toString())
+        assertEquals(GoogleCalendarActionStatus.PENDING, staged.status)
+        assertEquals(GoogleCalendarActionStatus.SUCCEEDED, confirmed.status)
+        val search = server.takeRequest()
+        assertEquals("/api/v1/integrations/google/calendars/$calendarId/events", search.requestUrl?.encodedPath)
+        assertEquals("2027-01-02T00:00+01:00", search.requestUrl?.queryParameter("time_min"))
+        assertEquals("Piano", search.requestUrl?.queryParameter("q"))
+        assertEquals("Bearer access", search.getHeader("Authorization"))
+        val create = server.takeRequest()
+        assertEquals("/api/v1/integrations/google/calendar-actions", create.requestUrl?.encodedPath)
+        assertEquals("Bearer access", create.getHeader("Authorization"))
+        assertEquals(
+            "0193a1b2-0000-7000-8000-000000000054",
+            create.getHeader("Idempotency-Key"),
+        )
+        assertTrue(create.body.readUtf8().contains("\"start_at\":\"2027-01-02T12:00:00+01:00\""))
+        val resolve = server.takeRequest()
+        assertEquals(
+            "/api/v1/integrations/google/calendar-actions/$actionId/resolve",
+            resolve.requestUrl?.encodedPath,
+        )
+        assertTrue(resolve.body.readUtf8().contains("\"action_digest\":\"$digest\""))
     }
 
     @Test

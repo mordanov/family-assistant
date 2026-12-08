@@ -140,7 +140,6 @@ async def create_request(
             action="enrollment.requested",
             target_type="enrollment_request",
             target_id=request.id,
-            metadata={"display_name": display_name, "device_name": device.name},
         )
         await session.commit()
         return Challenge(request.id, code, polling_token, request.expires_at)
@@ -472,6 +471,5 @@ async def reject(session: AsyncSession, admin: User, request_id: UUID, reason: s
         action="enrollment.rejected",
         target_type="enrollment_request",
         target_id=request.id,
-        metadata={"reason": reason} if reason else {},
     )
     await session.commit()

@@ -11,6 +11,54 @@ The local probe credential defaults to `local-probe-token`. The admin Web UI is 
 
 Both Android builds target `https://assistant.miveralta.ru/`; set `MIVERALTA_API_BASE_URL` at build time to point a build elsewhere (debug builds allow cleartext to `10.0.2.2` and `localhost`).
 
+## MIV-24 GitHub Actions deployment
+
+Pull requests to `main` run the test workflow; require its checks in `main` branch
+protection so unverified changes cannot merge. A push to `main` publishes
+one backend image tagged with the commit SHA, records its immutable GHCR digest,
+then tests that exact digest in a disposable local Compose project. Staging uses
+an isolated database and attachment volume, has no provider credentials, runs
+Alembic once, and checks API readiness, `/admin/`, and worker/scheduler health.
+The staging project is removed after the checks, including on failure.
+
+To smoke-test a published image locally, set `IMAGE_REFERENCE` to its exact
+`ghcr.io/.../miveralta-assistant-backend@sha256:...` value and run
+`python3 deploy/scripts/staging.py "$IMAGE_REFERENCE"` from the repository root.
+The script uses `docker compose` when available and falls back to the standalone
+`docker-compose` v2 command. It creates and removes a unique staging project
+without requiring GitHub Actions run IDs; authenticate to GHCR first if the
+package is private. This does not touch the normal `miveralta-local` project.
+
+Production is a separate manual **Build and deploy** `workflow_dispatch`.
+Provide the `staging_run_id` of a successful `main` staging run; the workflow verifies its
+event, branch, conclusion, and digest artifact before promotion. It does not
+rebuild the image. Configure the GitHub `production` Environment with required reviewers
+and restrict deployment branches to `main`. Configure these Environment secrets:
+
+| Secret | Purpose |
+| --- | --- |
+| `PRODUCTION_SSH_HOST` | Production VPS DNS name or IPv4 address (SSH port 22). |
+| `PRODUCTION_SSH_USER` | Dedicated deployment account. |
+| `PRODUCTION_SSH_PRIVATE_KEY` | Dedicated SSH private key authorized for that account. |
+| `PRODUCTION_SSH_KNOWN_HOSTS` | Pinned OpenSSH known-hosts line for the exact host; do not generate it during deployment with `ssh-keyscan`. |
+
+Set the Environment variable `PRODUCTION_WEB_FOLDERS_DIR` to the absolute path
+of the existing `web-folders` checkout. It must contain `docker-compose.yaml`,
+the Assistant services, and the configured immutable `ASSISTANT_IMAGE`. The
+VPS must already be able to pull the GHCR package. Promotion serializes deployments,
+stops only Assistant API/worker/scheduler services, invokes
+`assistant-migrate` once, and verifies public HTTPS readiness/admin routes and
+container health. On a failed migration or health check it attempts to restore
+and verify the previous Assistant image only when the manual dispatch explicitly
+confirms migration backward-compatibility. The `rollback_schema_compatible`
+input defaults to false; set it to true only after verifying that release's
+migrations are backward-compatible. Otherwise it halts and reports operator
+recovery. It does not restart
+shared services, rewrite `.env`, or remove volumes.
+
+Staging uses no live provider credentials. This workflow does not deploy during
+pull-request checks and does not rebuild or distribute Android APKs.
+
 ## VPS preflight (MIV-01, read-only)
 
 | Check | Finding | Decision |
@@ -50,6 +98,16 @@ templates. The API defaults to 25 MiB per attachment, plus bounded multipart ove
 Assistant virtual host allows 26 MiB. If raising the API limit, raise the proxy cap accordingly.
 Back up the `assistant-attachments` volume together with PostgreSQL. Do not remove either
 volume during rollback. MIV-24 automates rollout.
+
+Privacy controls default to 1 GiB per User and 5 GiB per Family for attachment
+storage, 30 days for successfully processed raw audio, 7 days for export
+archives, and 365 days for audit events. Override with
+`MIVERALTA_ATTACHMENT_USER_BUDGET_BYTES`,
+`MIVERALTA_ATTACHMENT_FAMILY_BUDGET_BYTES`,
+`MIVERALTA_RAW_AUDIO_RETENTION_DAYS`,
+`MIVERALTA_PRIVACY_EXPORT_RETENTION_DAYS`, and
+`MIVERALTA_AUDIT_RETENTION_DAYS`. Audio from failed processing remains until
+the owner resolves or deletes it.
 
 The worker claims `capture.process` jobs; the scheduler recovers expired leases and exhausted
 jobs. The built-in processor records intake as `needs_review`; AI interpretation is added in
@@ -128,7 +186,7 @@ Set these in the VPS `.env` **before** rolling out an image with MIV-04; otherwi
 
 | Variable | Value |
 | --- | --- |
-| `ASSISTANT_SECRET_KEY` | `openssl rand -base64 48`. Keys every token and code hash; changing it signs out every device and admin session. |
+| `ASSISTANT_SECRET_KEY` | `openssl rand -base64 48`. Keys every token and code hash and encrypts Google refresh tokens; changing it signs out every device and admin session and requires Google accounts to reconnect. |
 | `ASSISTANT_ADMIN_USERNAME` | Administrator login (default `admin`). |
 | `ASSISTANT_ADMIN_BOOTSTRAP_PASSWORD` | 12+ characters. Creates the administrator on first start only; it never overwrites an existing password, so it can be removed afterwards. |
 
@@ -142,6 +200,39 @@ docker compose run --rm --no-deps assistant-api python -m scripts.reset_admin_pa
 
 It sets that password, re-enables the administrator, signs out all admin sessions, and records an audit event.
 
+## Google Calendar integration (MIV-21)
+
+To enable Google connections, set all three variables in the VPS `.env` and
+register the exact redirect URI in the Google OAuth client. The client secret
+is passed only to `assistant-api`; refresh tokens are encrypted with
+`ASSISTANT_SECRET_KEY`.
+
+| Variable | Value |
+| --- | --- |
+| `ASSISTANT_GOOGLE_OAUTH_CLIENT_ID` | OAuth 2.0 Web application client ID. |
+| `ASSISTANT_GOOGLE_OAUTH_CLIENT_SECRET` | OAuth 2.0 Web application client secret. |
+| `ASSISTANT_GOOGLE_OAUTH_REDIRECT_URI` | `https://assistant.miveralta.ru/api/v1/integrations/google/callback` |
+
+Leave all three unset to keep Google connections unavailable. The OAuth flow
+uses the native app callback `miveralta://google-oauth` only for a short-lived,
+single-use completion code; provider tokens remain server-side.
+
+## Movie Catalog integration (MIV-20)
+
+The Movies workflow needs a TMDB API key and a service credential for the
+Movie Catalog. Set these optional values in the VPS `.env`; they are passed
+only to `assistant-api`. The Movie Catalog base URL is its HTTPS origin; the
+Assistant appends `/api/integrations/miveralta/v1`.
+
+| Variable | Value |
+| --- | --- |
+| `ASSISTANT_TMDB_API_KEY` | TMDB API key used for title search and details. |
+| `ASSISTANT_MOVIES_BASE_URL` | HTTPS base URL for the Movie Catalog service. |
+| `ASSISTANT_MOVIES_TOKEN` | Dedicated Movie Catalog service token. |
+
+Leave them unset when the integrations are unavailable; the app reports the
+workflow as unavailable rather than claiming that a movie was added.
+
 ## Android release signing
 
 - Keystore: PKCS12, alias `miveralta-assistant`, RSA 4096, valid until 2054.
@@ -149,6 +240,4 @@ It sets that password, re-enables the administrator, signs out all admin session
   **Back both up offline** — losing them makes app updates impossible.
 - Certificate SHA-256: `77:C2:01:2C:85:44:95:E4:87:A6:7B:B6:B4:6B:30:A9:D9:DC:52:64:7D:1E:2C:9B:CA:78:A8:6C:F9:9D:BF:26`
 - GitHub secrets: `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`.
-- `build-deploy.yml` job `build-android-release` builds `assembleRelease`, fails unless the
-  signer digest matches the fingerprint above, and uploads artifact `miveralta-assistant-<sha>`.
-  `versionCode` = workflow run number.
+- APK signing/building is separate from the MIV-24 deployment workflow.

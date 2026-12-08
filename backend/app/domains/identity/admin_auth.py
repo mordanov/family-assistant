@@ -44,11 +44,12 @@ async def login(
     session: AsyncSession, settings: Settings, username: str, password: str
 ) -> LoginResult:
     username = username.strip()
+    username_hash = keyed_hash(settings.signing_key, "admin-login-name", username.casefold())
     failures = await audit.count_failures(
         session,
         action="admin.login_failed",
         since=utcnow() - LOGIN_FAILURE_WINDOW,
-        metadata_match={"username": username[:64]},
+        metadata_match={"username_hash": username_hash},
     )
     if failures >= LOGIN_FAILURE_LIMIT:
         raise ApiError(
@@ -70,7 +71,7 @@ async def login(
             actor=audit.Actor("anonymous", None, "admin login"),
             action="admin.login_failed",
             outcome="failure",
-            metadata={"username": username[:64]},
+            metadata={"username_hash": username_hash},
         )
         await session.commit()
         raise ApiError(401, ErrorCode.UNAUTHORIZED, "Invalid username or password")

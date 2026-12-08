@@ -107,32 +107,42 @@ An Assistant pointer to a Movie Catalog-owned record by stable media ID and cano
 _Avoid_: Assistant movie
 <!-- source: docs/superpowers/specs/2026-12-08-miveralta-miv20-24-design.md:36-52; docs/superpowers/specs/2026-12-07-miveralta-miv16-19-design.md:189-220 -->
 
+**Google authorization flow**:
+A short-lived OAuth transaction bound to one authenticated User and Device; provider callback completion is redeemed once through the same device session, and no provider token is returned to Android.
+_Avoid_: OAuth session
+<!-- source: backend/app/domains/google/models.py; backend/app/domains/google/service.py -->
+
 **Google connection**:
-A linked external Google identity owned by an Assistant User; it may expose multiple calendars, but discovery alone does not grant family sharing or write permission.
+A linked external Google identity owned by an Assistant User; it may expose multiple calendars and stores its refresh token encrypted. A failed provider revocation remains pending with the encrypted token retained for retry; reconnect is blocked until revocation succeeds.
 _Avoid_: Assistant account
-<!-- source: docs/superpowers/specs/2026-12-08-miveralta-miv20-24-design.md:54-70; docs/miveralta_assistant_specification_v1.3.md:1656-1678 -->
+<!-- source: backend/app/domains/google/models.py; docs/superpowers/specs/2026-12-08-miveralta-miv20-24-design.md:54-70 -->
 
 **Calendar**:
-A Google calendar available through a Google connection; family sharing and action permissions are explicit and distinct from calendar discovery.
+A Google calendar discovered through a Google connection; family sharing and action permissions default off, are explicitly owner-selected, and action permission also requires provider write capability.
 _Avoid_: Google account
-<!-- source: docs/superpowers/specs/2026-12-08-miveralta-miv20-24-design.md:54-88; docs/miveralta_assistant_specification_v1.3.md:1403-1415,1656-1680 -->
+<!-- source: backend/app/domains/google/models.py; docs/superpowers/specs/2026-12-08-miveralta-miv20-24-design.md:54-88 -->
 
 **Calendar event reference**:
 An Assistant pointer to a Google-owned event scoped by its connection, calendar and event/recurrence scope; Assistant does not copy or own the provider event.
 _Avoid_: Local calendar event
 <!-- source: docs/superpowers/specs/2026-12-08-miveralta-miv20-24-design.md:73-90; docs/miveralta_assistant_specification_v1.3.md:1403-1415,1656-1680 -->
 
+**Calendar action**:
+A one-use, owner-bound create, reschedule or cancel operation for a Google Calendar event; it is tied to an exact provider snapshot and is executed only after confirmation.
+_Avoid_: Calendar command
+<!-- source: docs/superpowers/specs/2026-12-08-miveralta-miv20-24-design.md:73-90 -->
+
 **Data export**:
-An owner- or authorized-family-scoped archive of Assistant-owned records and authorized attachments; it excludes provider credentials and other Users' private data.
+An owner- or authorized-family-scoped archive of Assistant-owned records and authorized attachments; user scope includes only the requester's records, and family scope includes only family-visible records. It excludes provider credentials and other Users' private data.
 _Avoid_: Backup
 <!-- source: docs/superpowers/specs/2026-12-08-miveralta-miv20-24-design.md:92-99; docs/miveralta_assistant_specification_v1.3.md:2008-2016 -->
 
 **Deletion request**:
-An explicit authorized request to remove Assistant-managed data and derived material; partner records are changed only through their owning service's authorization.
+An explicit authorized request to remove Assistant-managed data and derived material; Google refresh credentials are revoked before local deletion, and revocation failures keep cleanup retryable. Preserved family-visible records have former-member attribution, while Assistant references to Kitchen, Movies, and Google Calendar are removed and known partner-owned records are reported as remaining. Partner records are changed only through their owning service's authorization.
 _Avoid_: Disconnect
 <!-- source: docs/superpowers/specs/2026-12-08-miveralta-miv20-24-design.md:100-109; docs/miveralta_assistant_specification_v1.3.md:2008-2016 -->
 
 **Retention policy**:
-A stated cleanup rule for a category of Assistant-owned data; derived indexes and references follow the source record's lifecycle.
+A configurable cleanup rule for Assistant-owned data; processed raw audio, export archives, and audit events have independent retention periods, while derived indexes and references follow their source record's lifecycle.
 _Avoid_: Expiry
 <!-- source: docs/superpowers/specs/2026-12-08-miveralta-miv20-24-design.md:111-124; docs/miveralta_assistant_specification_v1.3.md:2008-2016 -->
