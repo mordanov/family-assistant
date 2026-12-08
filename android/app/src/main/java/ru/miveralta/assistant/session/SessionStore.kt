@@ -1,4 +1,4 @@
-@file:UseSerializers(InstantSerializer::class, UuidSerializer::class)
+@file:UseSerializers(InstantSerializer::class, OffsetDateTimeSerializer::class, UuidSerializer::class)
 
 package ru.miveralta.assistant.session
 
@@ -18,7 +18,9 @@ import kotlinx.serialization.UseSerializers
 import ru.miveralta.assistant.api.model.ApiJson
 import ru.miveralta.assistant.api.model.DeviceSession
 import ru.miveralta.assistant.api.model.InstantSerializer
+import ru.miveralta.assistant.api.model.OffsetDateTimeSerializer
 import ru.miveralta.assistant.api.model.UuidSerializer
+import ru.miveralta.assistant.PrivacyDeletionReceipt
 
 /** An enrollment request this device is waiting on; kept so a restart resumes the wait. */
 @Serializable
@@ -30,22 +32,28 @@ data class PendingEnrollment(
     val displayName: String,
 )
 
-/** Everything the app persists about its identity. At most one of the two is set. */
+/** Encrypted identity state plus a deletion receipt retained until the user acknowledges it. */
 @Serializable
 data class StoredCredentials(
     val session: DeviceSession? = null,
     val pending: PendingEnrollment? = null,
+    val privacyDeletionReceipt: PrivacyDeletionReceipt? = null,
 )
 
 interface SessionStore {
     fun load(): StoredCredentials
     fun save(credentials: StoredCredentials)
+    fun savePrivacyDeletionReceipt(receipt: PrivacyDeletionReceipt?)
 }
 
 class InMemorySessionStore(private var value: StoredCredentials = StoredCredentials()) : SessionStore {
     override fun load() = value
     override fun save(credentials: StoredCredentials) {
-        value = credentials
+        value = credentials.copy(privacyDeletionReceipt = value.privacyDeletionReceipt)
+    }
+
+    override fun savePrivacyDeletionReceipt(receipt: PrivacyDeletionReceipt?) {
+        value = value.copy(privacyDeletionReceipt = receipt)
     }
 }
 
@@ -68,8 +76,22 @@ class KeystoreSessionStore(context: Context) : SessionStore {
     }
 
     override fun save(credentials: StoredCredentials) {
-        if (credentials.session == null && credentials.pending == null) {
-            prefs.edit().remove(KEY_BLOB).commit()
+        saveEncrypted(credentials.copy(privacyDeletionReceipt = load().privacyDeletionReceipt))
+    }
+
+    override fun savePrivacyDeletionReceipt(receipt: PrivacyDeletionReceipt?) {
+        saveEncrypted(load().copy(privacyDeletionReceipt = receipt))
+    }
+
+    private fun saveEncrypted(credentials: StoredCredentials) {
+        if (
+            credentials.session == null &&
+            credentials.pending == null &&
+            credentials.privacyDeletionReceipt == null
+        ) {
+            check(prefs.edit().remove(KEY_BLOB).commit()) {
+                "Could not remove encrypted session state"
+            }
             return
         }
         val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -77,7 +99,11 @@ class KeystoreSessionStore(context: Context) : SessionStore {
         val encrypted = cipher.iv + cipher.doFinal(
             ApiJson.lenient.encodeToString(StoredCredentials.serializer(), credentials).encodeToByteArray(),
         )
-        prefs.edit().putString(KEY_BLOB, Base64.encodeToString(encrypted, Base64.NO_WRAP)).commit()
+        check(
+            prefs.edit().putString(KEY_BLOB, Base64.encodeToString(encrypted, Base64.NO_WRAP)).commit(),
+        ) {
+            "Could not persist encrypted session state"
+        }
     }
 
     private fun key(): SecretKey {

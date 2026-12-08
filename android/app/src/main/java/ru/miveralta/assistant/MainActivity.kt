@@ -24,6 +24,7 @@ import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.launch
 import ru.miveralta.assistant.ui.EnrollmentScreen
 import ru.miveralta.assistant.ui.HomeScreen
+import ru.miveralta.assistant.ui.PrivacyDeletionCompletionScreen
 import ru.miveralta.assistant.notifications.SessionPushRegistrationAction
 import ru.miveralta.assistant.notifications.pushRegistration
 import ru.miveralta.assistant.notifications.sessionPushRegistrationAction
@@ -41,6 +42,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme {
                 Surface {
                     val session by viewModel.session.collectAsState()
+                    val privacyState by viewModel.privacy.collectAsState()
                     val current = session
                     LaunchedEffect(current?.me?.device?.id) {
                         val permissionGranted =
@@ -65,8 +67,17 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     if (current == null) {
-                        val controller = remember { viewModel.enrollment() }
-                        EnrollmentScreen(controller)
+                        val deletionReport = privacyState.deletionConfirmed
+                        if (deletionReport != null) {
+                            PrivacyDeletionCompletionScreen(
+                                report = deletionReport,
+                                error = privacyState.error,
+                                onDone = viewModel::acknowledgePrivacyDeletion,
+                            )
+                        } else {
+                            val controller = remember { viewModel.enrollment() }
+                            EnrollmentScreen(controller)
+                        }
                     } else {
                         key(current.me.device.id) {
                             HomeScreen(
