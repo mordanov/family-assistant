@@ -98,6 +98,60 @@ async def test_assistant_discards_unknown_relationship_without_losing_valid_inte
     assert output["references"] == []
 
 
+async def test_movie_add_chat_intent_routes_to_movies_without_claiming_success(
+    env: Env, tmp_path: Path
+) -> None:
+    from app.domains.capture.assistant import Assistant
+    from app.domains.capture.assistant_types import Extraction, ProposedIntent, TurnInput
+
+    owner = bearer((await enrolled_device(env, "Movie chat owner"))["access_token"])
+    text = "Add The Princess Bride to Movies"
+    captured = await env.member.post(
+        f"{API}/captures",
+        json={**PAYLOAD, "text": text},
+        headers={**owner, "Idempotency-Key": str(uuid4())},
+    )
+    assert captured.status_code == 202
+
+    class Provider:
+        async def transcribe(self, file: Path) -> str:
+            raise AssertionError("text must not call transcription")
+
+        async def extract(self, turn: TurnInput) -> Extraction:
+            return Extraction(
+                mode="propose",
+                reply="Added to your movies.",
+                options=[],
+                target_seq=None,
+                intents=[
+                    ProposedIntent(
+                        intent="movie.add",
+                        subject="The Princess Bride",
+                        source_phrase=turn.text,
+                        detail=None,
+                        confidence=0.95,
+                        referenced_seq=None,
+                    )
+                ],
+            )
+
+    worker = Assistant(Provider(), tmp_path, extraction_model="test", transcription_model="test")
+    assert await process_once(env.app.state.db, worker)
+
+    messages = await env.member.get(
+        f"{API}/conversations/{captured.json()['conversation_id']}/messages",
+        headers=owner,
+        params={"after_seq": 0},
+    )
+    assistant_reply = next(
+        item["text"] for item in messages.json()["items"] if item["role"] == "assistant"
+    )
+    assert "Open Movies from the menu" in assistant_reply
+    assert "The Princess Bride" in assistant_reply
+    assert "haven't added" in assistant_reply
+    assert await env.sql("SELECT count(*) FROM movie_actions") == [(0,)]
+
+
 @pytest.mark.parametrize("scenario", ["confirmed", "rejected", "expired", "changed", "retracted"])
 async def test_sharing_action_requires_exact_single_use_owner_confirmation(
     env: Env,

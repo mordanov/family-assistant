@@ -1,0 +1,77 @@
+{
+  "flow": "google-calendar-actions",
+  "side": "member",
+  "steps": [
+    {
+      "name": "calendar event search result",
+      "model": "List<GoogleCalendarEventView>",
+      "json": [
+        {
+          "event_id": "lesson-1",
+          "summary": "Piano lesson",
+          "start_at": "2027-01-02T10:00:00+01:00",
+          "end_at": "2027-01-02T11:00:00+01:00",
+          "timezone": "Europe/Madrid",
+          "etag": "\"lesson-etag-1\"",
+          "recurring_event_id": null,
+          "all_day": false
+        }
+      ]
+    },
+    {
+      "name": "create calendar event request",
+      "model": "GoogleCalendarActionCreate",
+      "json": {
+        "calendar_id": "0193a1b2-0000-7000-8000-000000000052",
+        "operation": "create",
+        "event_id": null,
+        "expected_etag": null,
+        "scope": "occurrence",
+        "summary": "Music lesson",
+        "start_at": "2027-01-02T12:00:00+01:00",
+        "end_at": "2027-01-02T13:00:00+01:00",
+        "timezone": "Europe/Madrid"
+      }
+    },
+    {
+      "name": "pending exact calendar confirmation",
+      "model": "GoogleCalendarActionView",
+      "json": {
+        "id": "0193a1b2-0000-7000-8000-000000000053",
+        "operation": "create",
+        "status": "pending",
+        "action_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "expires_at": "2027-01-02T09:00:00Z",
+        "calendar": {
+          "id": "0193a1b2-0000-7000-8000-000000000052",
+          "summary": "Family",
+          "timezone": "Europe/Madrid",
+          "access_role": "writer",
+          "sharing_enabled": false,
+          "actions_enabled": true,
+          "can_enable_actions": true
+        },
+        "scope": "occurrence",
+        "before_event": null,
+        "proposed_summary": "Music lesson",
+        "proposed_start_at": "2027-01-02T12:00:00+01:00",
+        "proposed_end_at": "2027-01-02T13:00:00+01:00",
+        "proposed_timezone": "Europe/Madrid",
+        "conflicts": [
+          {
+            "event_id": "lesson-1",
+            "summary": "Piano lesson",
+            "start_at": "2027-01-02T10:00:00+01:00",
+            "end_at": "2027-01-02T11:00:00+01:00",
+            "timezone": "Europe/Madrid",
+            "etag": "\"lesson-etag-1\"",
+            "recurring_event_id": null,
+            "all_day": false
+          }
+        ],
+        "result_event": null,
+        "failure_code": null
+      }
+    }
+  ]
+}

@@ -6,6 +6,8 @@ import android.os.Build
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import java.io.IOException
+import java.time.OffsetDateTime
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +26,7 @@ import ru.miveralta.assistant.api.model.ResolveRequest
 import ru.miveralta.assistant.api.model.SearchHit
 import ru.miveralta.assistant.api.model.Capture
 import ru.miveralta.assistant.api.AuthApi
+import ru.miveralta.assistant.api.ApiException
 import ru.miveralta.assistant.api.model.KitchenRecipeRef
 import ru.miveralta.assistant.api.model.NotificationHistoryItem
 import ru.miveralta.assistant.api.model.NotificationPreferences
@@ -34,6 +37,17 @@ import ru.miveralta.assistant.api.model.RecipeDraft
 import ru.miveralta.assistant.api.model.KitchenRecipeDetails
 import ru.miveralta.assistant.api.model.RecipePayload
 import ru.miveralta.assistant.api.model.FamilyMember
+import ru.miveralta.assistant.api.model.GoogleCalendar
+import ru.miveralta.assistant.api.model.GoogleCalendarActionCreate
+import ru.miveralta.assistant.api.model.GoogleCalendarActionStatus
+import ru.miveralta.assistant.api.model.GoogleCalendarPermissions
+import ru.miveralta.assistant.api.model.GoogleConnectionDetail
+import ru.miveralta.assistant.api.model.GoogleConnectionStatus
+import ru.miveralta.assistant.api.model.MovieCategory
+import ru.miveralta.assistant.api.model.MovieConfirmation
+import ru.miveralta.assistant.api.model.MovieSafeAddRequest
+import ru.miveralta.assistant.api.model.MovieSearchResult
+import ru.miveralta.assistant.api.model.TMDBCandidate
 import ru.miveralta.assistant.api.model.Idea
 import ru.miveralta.assistant.api.model.IdeaCreate
 import ru.miveralta.assistant.api.model.IdeaPatch
@@ -53,6 +67,7 @@ import ru.miveralta.assistant.conversation.ConversationSnapshot
 import ru.miveralta.assistant.enrollment.EnrollmentController
 import ru.miveralta.assistant.enrollment.EnrollmentState
 import ru.miveralta.assistant.session.SessionManager
+import ru.miveralta.assistant.session.SessionEndedException
 
 internal data class ConversationUiState(
     val owner: UUID? = null,
@@ -139,6 +154,19 @@ internal data class RecipeUiState(
     val query: String = "",
     val results: List<KitchenRecipeRef> = emptyList(),
     val loading: Boolean = false,
+    val error: String? = null,
+)
+
+internal data class MovieUiState(
+    val owner: UUID? = null,
+    val query: String = "",
+    val results: List<MovieSearchResult> = emptyList(),
+    val selected: TMDBCandidate? = null,
+    val category: MovieCategory = MovieCategory.FAMILY_MOVIE,
+    val confirmation: MovieConfirmation? = null,
+    val stageKey: UUID? = null,
+    val loading: Boolean = false,
+    val saving: Boolean = false,
     val error: String? = null,
 )
 
@@ -577,6 +605,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var inboxJob: Job? = null
     private var notificationJob: Job? = null
     private var recipeJob: Job? = null
+    private var googleIntegrationJob: Job? = null
+    private var googleOAuthRedemptionJob: Job? = null
+    private var calendarEventsJob: Job? = null
     private var conversationOwner: UUID? = null
     private val _conversation = MutableStateFlow(ConversationUiState())
     internal val conversation: StateFlow<ConversationUiState> = _conversation.asStateFlow()
@@ -588,6 +619,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal val notifications: StateFlow<NotificationUiState> = _notifications.asStateFlow()
     private val _recipes = MutableStateFlow(RecipeUiState())
     internal val recipes: StateFlow<RecipeUiState> = _recipes.asStateFlow()
+    private val _movies = MutableStateFlow(MovieUiState())
+    internal val movies: StateFlow<MovieUiState> = _movies.asStateFlow()
+    private val _googleIntegration = MutableStateFlow(GoogleIntegrationUiState())
+    internal val googleIntegration: StateFlow<GoogleIntegrationUiState> = _googleIntegration.asStateFlow()
+    private val _googleCalendarActions = MutableStateFlow(GoogleCalendarActionsUiState())
+    internal val googleCalendarActions: StateFlow<GoogleCalendarActionsUiState> =
+        _googleCalendarActions.asStateFlow()
+    private var googleCallbackSequence = 0L
+    private val _googleOAuthNavigationEvent = MutableStateFlow(GoogleOAuthNavigationEvent(null))
+    internal val googleOAuthNavigationEvent: StateFlow<GoogleOAuthNavigationEvent> =
+        _googleOAuthNavigationEvent.asStateFlow()
     private val notificationOpenEvents = NotificationOpenEvents()
     private val _notificationOpenEvent = MutableStateFlow<NotificationOpenEvent?>(null)
     internal val notificationOpenEvent: StateFlow<NotificationOpenEvent?> =
@@ -618,6 +660,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     _inbox.value = InboxUiState()
                     _notifications.value = NotificationUiState(owner = owner)
                     _recipes.value = RecipeUiState(owner = owner)
+                    _movies.value = MovieUiState(owner = owner)
+                    googleIntegrationJob?.cancel()
+                    calendarEventsJob?.cancel()
+                    _googleCalendarActions.value = GoogleCalendarActionsUiState(owner = owner)
+                    val callbackForOwner = _googleOAuthNavigationEvent.value.let {
+                        it.owner == owner && it.sequence > 0
+                    }
+                    if (!callbackForOwner) {
+                        googleOAuthRedemptionJob?.cancel()
+                        _googleIntegration.value = GoogleIntegrationUiState(owner = owner)
+                    }
+                    if (owner == null) {
+                        googleCallbackSequence = 0
+                        _googleOAuthNavigationEvent.value = GoogleOAuthNavigationEvent(null)
+                    }
                     if (owner != null) restoreConversation(owner)
                 }
             }
@@ -640,6 +697,448 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _notificationOpenEvent.value = notificationId?.let(notificationOpenEvents::next)
         return notificationId != null
     }
+
+    internal fun receiveGoogleOAuth(intent: Intent): Boolean {
+        val callback = consumeGoogleOAuthCallbackFromIntent(intent) ?: return false
+        val owner = session.value?.me?.device?.id
+        _googleOAuthNavigationEvent.value = GoogleOAuthNavigationEvent(owner, ++googleCallbackSequence)
+        googleIntegrationJob?.cancel()
+        googleOAuthRedemptionJob?.cancel()
+        val current = _googleIntegration.value.takeIf { it.owner == owner }
+            ?: GoogleIntegrationUiState(owner = owner)
+        if (callback == GoogleOAuthCallback.Failure) {
+            _googleIntegration.value = current.copy(
+                loading = false,
+                error = GoogleIntegrationError.AUTHORIZATION_FAILED,
+                notice = null,
+            )
+            return true
+        }
+        if (owner == null) {
+            _googleIntegration.value = GoogleIntegrationUiState(
+                error = GoogleIntegrationError.SESSION_REQUIRED,
+            )
+            return true
+        }
+        val code = (callback as GoogleOAuthCallback.Completion).code
+        _googleIntegration.value = current.copy(owner = owner, loading = true, error = null, notice = null)
+        googleOAuthRedemptionJob = viewModelScope.launch {
+            try {
+                val connection = sessions.authorized(owner) { api.redeemGoogleCallback(it, code) }
+                if (session.value?.me?.device?.id == owner) {
+                    loadGoogleIntegration(owner, GoogleIntegrationNotice.CONNECTED, connection)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_googleIntegration.value.owner == owner) {
+                    _googleIntegration.value = _googleIntegration.value.copy(
+                        loading = false,
+                        error = googleCallbackError(e),
+                    )
+                }
+            }
+        }
+        return true
+    }
+
+    internal fun refreshGoogleIntegration(owner: UUID) {
+        if (session.value?.me?.device?.id != owner) return
+        if (_googleIntegration.value.owner == owner && _googleIntegration.value.loading) return
+        googleIntegrationJob?.cancel()
+        val current = _googleIntegration.value.takeIf { it.owner == owner }
+            ?: GoogleIntegrationUiState(owner = owner)
+        _googleIntegration.value = current.copy(loading = true, error = null, notice = null)
+        googleIntegrationJob = viewModelScope.launch { loadGoogleIntegration(owner) }
+    }
+
+    internal suspend fun startGoogleConnection(owner: UUID): String? {
+        if (session.value?.me?.device?.id != owner) return null
+        _googleIntegration.value = _googleIntegration.value.copy(
+            owner = owner,
+            startingAuthorization = true,
+            error = null,
+        )
+        return try {
+            val response = sessions.authorized(owner) { api.googleConnect(it) }
+            if (_googleIntegration.value.owner == owner) {
+                _googleIntegration.value = _googleIntegration.value.copy(startingAuthorization = false)
+            }
+            response.authorizationUrl
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (_googleIntegration.value.owner == owner) {
+                _googleIntegration.value = _googleIntegration.value.copy(
+                    startingAuthorization = false,
+                    error = googleIntegrationError(e),
+                )
+            }
+            null
+        }
+    }
+
+    internal fun setGoogleIntegrationError(owner: UUID, error: GoogleIntegrationError) {
+        if (_googleIntegration.value.owner == owner) {
+            _googleIntegration.value = _googleIntegration.value.copy(error = error)
+        }
+    }
+
+    internal fun refreshGoogleCalendars(owner: UUID, connectionId: UUID) {
+        if (session.value?.me?.device?.id != owner) return
+        val current = _googleIntegration.value
+        if (current.owner != owner || connectionId in current.busyConnectionIds) return
+        _googleIntegration.value = current.copy(
+            busyConnectionIds = current.busyConnectionIds + connectionId,
+            error = null,
+        )
+        viewModelScope.launch {
+            try {
+                val calendars = sessions.authorized(owner) {
+                    api.refreshGoogleCalendars(it, connectionId)
+                }
+                if (_googleIntegration.value.owner == owner) {
+                    _googleIntegration.value = _googleIntegration.value.copy(
+                        calendars = replaceGoogleCalendars(
+                            _googleIntegration.value.calendars,
+                            connectionId,
+                            calendars,
+                        ),
+                        error = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_googleIntegration.value.owner == owner) {
+                    _googleIntegration.value = _googleIntegration.value.copy(
+                        error = googleIntegrationError(e),
+                    )
+                }
+            } finally {
+                if (_googleIntegration.value.owner == owner) {
+                    _googleIntegration.value = _googleIntegration.value.copy(
+                        busyConnectionIds = _googleIntegration.value.busyConnectionIds - connectionId,
+                    )
+                }
+            }
+        }
+    }
+
+    internal fun updateGoogleCalendarPermissions(
+        owner: UUID,
+        entry: GoogleCalendarEntry,
+        sharingEnabled: Boolean,
+        actionsEnabled: Boolean,
+    ) {
+        if (session.value?.me?.device?.id != owner) return
+        val current = _googleIntegration.value
+        if (current.owner != owner || entry.calendar.id in current.busyCalendarIds) return
+        _googleIntegration.value = current.copy(
+            busyCalendarIds = current.busyCalendarIds + entry.calendar.id,
+            error = null,
+        )
+        viewModelScope.launch {
+            try {
+                val updated = sessions.authorized(owner) {
+                    api.updateGoogleCalendarPermissions(
+                        it,
+                        entry.calendar.id,
+                        GoogleCalendarPermissions(sharingEnabled, actionsEnabled),
+                    )
+                }
+                if (_googleIntegration.value.owner == owner) {
+                    _googleIntegration.value = _googleIntegration.value.copy(
+                        calendars = _googleIntegration.value.calendars.map {
+                            if (it.calendar.id == updated.id) it.copy(calendar = updated) else it
+                        },
+                        error = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_googleIntegration.value.owner == owner) {
+                    _googleIntegration.value = _googleIntegration.value.copy(
+                        error = googleIntegrationError(e),
+                    )
+                }
+            } finally {
+                if (_googleIntegration.value.owner == owner) {
+                    _googleIntegration.value = _googleIntegration.value.copy(
+                        busyCalendarIds = _googleIntegration.value.busyCalendarIds - entry.calendar.id,
+                    )
+                }
+            }
+        }
+    }
+
+    internal fun disconnectGoogleConnection(owner: UUID, connectionId: UUID) {
+        if (session.value?.me?.device?.id != owner) return
+        val current = _googleIntegration.value
+        if (current.owner != owner || connectionId in current.busyConnectionIds) return
+        _googleIntegration.value = current.copy(
+            busyConnectionIds = current.busyConnectionIds + connectionId,
+            error = null,
+        )
+        viewModelScope.launch {
+            var disconnected = false
+            try {
+                sessions.authorized(owner) { api.disconnectGoogleConnection(it, connectionId) }
+                disconnected = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_googleIntegration.value.owner == owner) {
+                    _googleIntegration.value = _googleIntegration.value.copy(
+                        error = googleIntegrationError(e),
+                    )
+                }
+            } finally {
+                if (_googleIntegration.value.owner == owner) {
+                    _googleIntegration.value = _googleIntegration.value.copy(
+                        busyConnectionIds = _googleIntegration.value.busyConnectionIds - connectionId,
+                    )
+                }
+            }
+            if (disconnected) refreshGoogleIntegration(owner)
+        }
+    }
+
+    internal fun loadGoogleCalendarEvents(
+        owner: UUID,
+        calendarId: UUID,
+        timeMin: OffsetDateTime,
+        timeMax: OffsetDateTime,
+        query: String?,
+    ) {
+        if (session.value?.me?.device?.id != owner) return
+        calendarEventsJob?.cancel()
+        _googleCalendarActions.value = _googleCalendarActions.value.copy(
+            owner = owner,
+            calendarId = calendarId,
+            timeMin = timeMin,
+            timeMax = timeMax,
+            query = query,
+            loadingEvents = true,
+            error = null,
+        )
+        calendarEventsJob = viewModelScope.launch {
+            try {
+                val events = sessions.authorized(owner) {
+                    api.googleCalendarEvents(it, calendarId, timeMin, timeMax, query)
+                }
+                if (_googleCalendarActions.value.owner == owner &&
+                    _googleCalendarActions.value.calendarId == calendarId
+                ) {
+                    _googleCalendarActions.value = _googleCalendarActions.value.copy(
+                        events = events,
+                        loadingEvents = false,
+                        error = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_googleCalendarActions.value.owner == owner) {
+                    _googleCalendarActions.value = _googleCalendarActions.value.copy(
+                        loadingEvents = false,
+                        error = googleIntegrationError(e),
+                    )
+                }
+            }
+        }
+    }
+
+    internal fun stageGoogleCalendarAction(
+        owner: UUID,
+        idempotencyKey: UUID,
+        body: GoogleCalendarActionCreate,
+    ) {
+        if (session.value?.me?.device?.id != owner) return
+        _googleCalendarActions.value = _googleCalendarActions.value.copy(
+            owner = owner,
+            savingAction = true,
+            action = null,
+            error = null,
+        )
+        viewModelScope.launch {
+            try {
+                val action = sessions.authorized(owner) {
+                    api.createGoogleCalendarAction(it, idempotencyKey, body)
+                }
+                if (_googleCalendarActions.value.owner == owner) {
+                    _googleCalendarActions.value = _googleCalendarActions.value.copy(
+                        action = action,
+                        savingAction = false,
+                        error = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_googleCalendarActions.value.owner == owner) {
+                    _googleCalendarActions.value = _googleCalendarActions.value.copy(
+                        savingAction = false,
+                        error = googleIntegrationError(e),
+                    )
+                }
+            }
+        }
+    }
+
+    internal fun resolveGoogleCalendarAction(owner: UUID) {
+        if (session.value?.me?.device?.id != owner) return
+        val action = _googleCalendarActions.value
+            .takeIf { it.owner == owner }
+            ?.action
+            ?.takeIf {
+                it.status in setOf(
+                    GoogleCalendarActionStatus.PENDING,
+                    GoogleCalendarActionStatus.OUTCOME_UNKNOWN,
+                )
+            }
+            ?: return
+        _googleCalendarActions.value = _googleCalendarActions.value.copy(
+            savingAction = true,
+            error = null,
+        )
+        viewModelScope.launch {
+            try {
+                val resolved = sessions.authorized(owner) {
+                    api.resolveGoogleCalendarAction(it, action.id, action.actionDigest)
+                }
+                if (_googleCalendarActions.value.owner == owner) {
+                    _googleCalendarActions.value = _googleCalendarActions.value.copy(
+                        action = resolved,
+                        savingAction = false,
+                        error = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_googleCalendarActions.value.owner == owner) {
+                    _googleCalendarActions.value = _googleCalendarActions.value.copy(
+                        savingAction = false,
+                        error = googleIntegrationError(e),
+                    )
+                }
+            }
+        }
+    }
+
+    internal fun dismissGoogleCalendarAction(owner: UUID) {
+        if (_googleCalendarActions.value.owner == owner) {
+            _googleCalendarActions.value = _googleCalendarActions.value.copy(action = null, error = null)
+        }
+    }
+
+    private suspend fun loadGoogleIntegration(
+        owner: UUID,
+        notice: GoogleIntegrationNotice? = null,
+        redeemedConnection: GoogleConnectionDetail? = null,
+    ) {
+        try {
+            var status = sessions.authorized(owner) { api.googleIntegrationStatus(it) }
+            val priorCalendars = _googleIntegration.value
+                .takeIf { it.owner == owner }
+                ?.calendars
+                .orEmpty()
+            val connectedIds = status.connections
+                .filter { it.status == GoogleConnectionStatus.CONNECTED }
+                .mapTo(mutableSetOf()) { it.id }
+            val calendars = priorCalendars.filter { it.connectionId in connectedIds }.toMutableList()
+            var refreshError: GoogleIntegrationError? = null
+            status.connections.filter { it.status == GoogleConnectionStatus.CONNECTED }.forEach { connection ->
+                if (status.connections.none {
+                        it.id == connection.id && it.status == GoogleConnectionStatus.CONNECTED
+                    }
+                ) return@forEach
+                if (connection.id == redeemedConnection?.id) {
+                    calendars.removeAll { it.connectionId == connection.id }
+                    calendars += redeemedConnection.calendars.map {
+                        GoogleCalendarEntry(connection.id, it)
+                    }
+                    return@forEach
+                }
+                try {
+                    val found = sessions.authorized(owner) {
+                        api.refreshGoogleCalendars(it, connection.id)
+                    }
+                    calendars.removeAll { it.connectionId == connection.id }
+                    calendars += found.map { GoogleCalendarEntry(connection.id, it) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    refreshError = refreshError ?: googleIntegrationError(e)
+                    val refreshedStatus = try {
+                        sessions.authorized(owner) { api.googleIntegrationStatus(it) }
+                    } catch (statusError: CancellationException) {
+                        throw statusError
+                    } catch (statusError: Exception) {
+                        refreshError = refreshError ?: googleIntegrationError(statusError)
+                        null
+                    }
+                    val reconciled = reconcileGoogleCalendarRefreshFailure(
+                        status = status,
+                        connectionId = connection.id,
+                        calendars = calendars,
+                        refreshedStatus = refreshedStatus,
+                    )
+                    status = reconciled.status
+                    calendars.clear()
+                    calendars.addAll(reconciled.calendars)
+                }
+            }
+            if (_googleIntegration.value.owner == owner && session.value?.me?.device?.id == owner) {
+                _googleIntegration.value = _googleIntegration.value.copy(
+                    status = status,
+                    calendars = calendars,
+                    loading = false,
+                    error = refreshError,
+                    notice = notice,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (_googleIntegration.value.owner == owner) {
+                _googleIntegration.value = _googleIntegration.value.copy(
+                    loading = false,
+                    error = googleIntegrationError(e),
+                    notice = notice,
+                )
+            }
+        }
+    }
+
+    private fun googleIntegrationError(error: Exception): GoogleIntegrationError = when (error) {
+        is SessionEndedException -> GoogleIntegrationError.SESSION_REQUIRED
+        is IOException -> GoogleIntegrationError.NETWORK
+        is ApiException -> when (error.code) {
+            "bad_request" -> GoogleIntegrationError.AUTHORIZATION_FAILED
+            "rate_limited" -> GoogleIntegrationError.RATE_LIMITED
+            "unavailable" -> GoogleIntegrationError.SERVER
+            else -> GoogleIntegrationError.SERVER
+        }
+        else -> GoogleIntegrationError.SERVER
+    }
+
+    private fun googleCallbackError(error: Exception): GoogleIntegrationError =
+        if (error is ApiException && error.code == "not_found") {
+            GoogleIntegrationError.CALLBACK_INVALID
+        } else {
+            googleIntegrationError(error)
+        }
+
+    private fun replaceGoogleCalendars(
+        current: List<GoogleCalendarEntry>,
+        connectionId: UUID,
+        calendars: List<GoogleCalendar>,
+    ): List<GoogleCalendarEntry> =
+        current.filterNot { it.connectionId == connectionId } +
+            calendars.map { GoogleCalendarEntry(connectionId, it) }
 
     internal fun refreshNotifications(
         owner: UUID,
@@ -814,6 +1313,122 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     refreshingDrafts = _recipes.value.refreshingDrafts - draftId,
                 )
             }
+        }
+    }
+
+    internal suspend fun searchMovies(owner: UUID, query: String, language: String) {
+        if (query.isBlank() || session.value?.me?.device?.id != owner) return
+        _movies.value = _movies.value.copy(
+            query = query,
+            loading = true,
+            selected = null,
+            confirmation = null,
+            stageKey = null,
+            error = null,
+        )
+        try {
+            val results = sessions.authorized(owner) { api.searchMovies(it, query, language) }
+            if (_movies.value.owner == owner) {
+                _movies.value = _movies.value.copy(results = results, loading = false)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (_movies.value.owner == owner) {
+                _movies.value = _movies.value.copy(loading = false, error = e.message ?: e.javaClass.simpleName)
+            }
+            throw e
+        }
+    }
+
+    internal fun selectMovie(owner: UUID, candidate: TMDBCandidate) {
+        if (_movies.value.owner != owner || session.value?.me?.device?.id != owner) return
+        _movies.value = _movies.value.copy(
+            selected = candidate,
+            confirmation = null,
+            stageKey = null,
+            error = null,
+        )
+    }
+
+    internal fun selectMovieCategory(owner: UUID, category: MovieCategory) {
+        if (_movies.value.owner != owner || session.value?.me?.device?.id != owner) return
+        _movies.value = _movies.value.copy(
+            category = category,
+            confirmation = null,
+            stageKey = null,
+            error = null,
+        )
+    }
+
+    internal suspend fun stageMovie(owner: UUID) {
+        val current = _movies.value
+        val candidate = current.selected ?: return
+        if (current.owner != owner || session.value?.me?.device?.id != owner) return
+        val key = current.stageKey ?: UUID.randomUUID()
+        _movies.value = current.copy(stageKey = key, saving = true, error = null)
+        try {
+            val confirmation = sessions.authorized(owner) {
+                api.createMovieConfirmation(
+                    it,
+                    key,
+                    MovieSafeAddRequest(candidate.tmdbId, candidate.tmdbType, current.category),
+                )
+            }
+            if (_movies.value.owner == owner) {
+                _movies.value = _movies.value.copy(confirmation = confirmation, saving = false)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (_movies.value.owner == owner) {
+                _movies.value = _movies.value.copy(saving = false, error = e.message ?: e.javaClass.simpleName)
+            }
+            throw e
+        }
+    }
+
+    internal suspend fun confirmMovie(owner: UUID) {
+        val current = _movies.value
+        val confirmation = current.confirmation ?: return
+        if (current.owner != owner || session.value?.me?.device?.id != owner) return
+        _movies.value = current.copy(saving = true, error = null)
+        try {
+            val resolved = sessions.authorized(owner) {
+                api.resolveMovieConfirmation(it, confirmation.id, confirmation.actionDigest)
+            }
+            if (_movies.value.owner == owner) {
+                _movies.value = _movies.value.copy(confirmation = resolved, saving = false)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (_movies.value.owner == owner) {
+                _movies.value = _movies.value.copy(saving = false, error = e.message ?: e.javaClass.simpleName)
+            }
+            throw e
+        }
+    }
+
+    internal suspend fun cancelMovie(owner: UUID) {
+        val current = _movies.value
+        val confirmation = current.confirmation ?: return
+        if (current.owner != owner || session.value?.me?.device?.id != owner) return
+        _movies.value = current.copy(saving = true, error = null)
+        try {
+            val cancelled = sessions.authorized(owner) {
+                api.cancelMovieConfirmation(it, confirmation.id)
+            }
+            if (_movies.value.owner == owner) {
+                _movies.value = _movies.value.copy(confirmation = cancelled, saving = false)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (_movies.value.owner == owner) {
+                _movies.value = _movies.value.copy(saving = false, error = e.message ?: e.javaClass.simpleName)
+            }
+            throw e
         }
     }
 

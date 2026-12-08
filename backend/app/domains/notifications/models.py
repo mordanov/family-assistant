@@ -12,6 +12,7 @@ from sqlalchemy import (
     String,
     Text,
     Time,
+    UniqueConstraint,
     Uuid,
     func,
     text,
@@ -123,13 +124,12 @@ class NotificationDeliveryRow(Base):
         CheckConstraint(
             "status IN ('pending', 'sent', 'suppressed', 'retrying', 'failed')", name="status"
         ),
-        Index(
-            "uq_notification_delivery_occurrence",
+        UniqueConstraint(
             "reminder_id",
             "recipient_member_id",
             "channel",
             "occurrence_at",
-            unique=True,
+            name="uq_notification_deliveries_occurrence",
         ),
     )
 

@@ -4,7 +4,7 @@ from io import BytesIO
 from pathlib import Path
 from stat import S_IMODE
 from typing import Annotated
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI, File, UploadFile
@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 
+from app.api.v1.schemas.assistant import AttachmentKind
 from app.core.errors import ApiError, ErrorCode, install_error_handlers
 from app.core.logging import request_context_middleware
 from app.domains.capture.attachment_models import AttachmentRow
@@ -21,7 +22,9 @@ from app.domains.capture.attachments import (
     UploadLimitMiddleware,
     attachment_path,
     attachment_view,
-    upload,
+)
+from app.domains.capture.attachments import (
+    upload as store_upload,
 )
 from app.domains.identity.content_access import ContentAccess
 from app.domains.identity.models import Family, User
@@ -53,6 +56,18 @@ def part(data: bytes, media_type: str = "text/plain") -> UploadFile:
     )
 
 
+async def upload_with_default_budgets(
+    db: AsyncSession,
+    access: ContentAccess,
+    root: Path,
+    max_bytes: int,
+    key: UUID,
+    kind: AttachmentKind,
+    file: UploadFile,
+) -> AttachmentRow:
+    return await store_upload(db, access, root, max_bytes, 1024**3, 5 * 1024**3, key, kind, file)
+
+
 async def files_in(path: Path) -> list[Path]:
     return await run_in_threadpool(lambda: list(path.iterdir()))
 
@@ -67,7 +82,7 @@ async def test_concurrent_upload_replay_keeps_one_private_file(
 
     async def send(media_type: str) -> AttachmentRow:
         async with db.sessionmaker() as session:
-            return await upload(
+            return await upload_with_default_budgets(
                 session, access, tmp_path, len(contents), key, "file", part(contents, media_type)
             )
 
@@ -85,7 +100,9 @@ async def test_concurrent_upload_replay_keeps_one_private_file(
 
     async with db.sessionmaker() as session:
         with pytest.raises(ApiError) as error:
-            await upload(session, access, tmp_path, 20, key, "file", part(b"different"))
+            await upload_with_default_budgets(
+                session, access, tmp_path, 20, key, "file", part(b"different")
+            )
     assert error.value.code == ErrorCode.IDEMPOTENCY_KEY_REUSED
     assert await files_in(tmp_path) == [path]
 
@@ -105,13 +122,19 @@ async def test_ambiguous_commit_keeps_bytes_and_matching_replay_can_repair(
 
         monkeypatch.setattr(session, "commit", commit_then_disconnect)
         with pytest.raises(ConnectionError):
-            await upload(session, access, tmp_path, 20, key, "file", part(content))
+            await upload_with_default_budgets(
+                session, access, tmp_path, 20, key, "file", part(content)
+            )
     async with db.sessionmaker() as session:
-        row = await upload(session, access, tmp_path, 20, key, "file", part(content))
+        row = await upload_with_default_budgets(
+            session, access, tmp_path, 20, key, "file", part(content)
+        )
         path = attachment_path(tmp_path, row.id)
         assert path.read_bytes() == content
         path.unlink()
-        replay = await upload(session, access, tmp_path, 20, key, "file", part(content))
+        replay = await upload_with_default_budgets(
+            session, access, tmp_path, 20, key, "file", part(content)
+        )
     assert replay.id == row.id
     assert path.read_bytes() == content
     assert await files_in(tmp_path) == [path]
@@ -128,13 +151,15 @@ async def test_idempotency_key_includes_media_type_but_is_scoped_to_member(
         session.add(second_member)
         await session.commit()
         other = ContentAccess(access.family_id, second_member.id)
-        original = await upload(session, access, tmp_path, 20, key, "file", part(contents))
+        original = await upload_with_default_budgets(
+            session, access, tmp_path, 20, key, "file", part(contents)
+        )
         with pytest.raises(ApiError) as error:
-            await upload(
+            await upload_with_default_budgets(
                 session, access, tmp_path, 20, key, "file", part(contents, "application/pdf")
             )
         assert error.value.code == ErrorCode.IDEMPOTENCY_KEY_REUSED
-        second = await upload(
+        second = await upload_with_default_budgets(
             session, other, tmp_path, 20, key, "file", part(contents, "application/pdf")
         )
     assert second.id != original.id
@@ -152,10 +177,10 @@ async def test_android_m4a_uses_audio_mp4_media_type(
     contents = b"\x00\x00\x00\x14ftypM4A \x00\x00\x00\x00M4A "
     key = uuid4()
     async with db.sessionmaker() as session:
-        row = await upload(
+        row = await upload_with_default_budgets(
             session, access, tmp_path, 40, key, "audio", part(contents, "audio/x-m4a")
         )
-        replay = await upload(
+        replay = await upload_with_default_budgets(
             session, access, tmp_path, 40, key, "audio", part(contents, "audio/mp4")
         )
     assert attachment_view(row).media_type == "audio/mp4"
@@ -179,7 +204,7 @@ async def test_rejected_upload_leaves_no_file(
 ) -> None:
     async with AsyncSession() as session:
         with pytest.raises(ApiError) as error:
-            await upload(
+            await upload_with_default_budgets(
                 session,
                 ContentAccess(uuid4(), uuid4()),
                 tmp_path,
@@ -204,10 +229,14 @@ async def test_upload_cleans_up_when_database_rejects_commit(
     async with db.sessionmaker() as session:
         monkeypatch.setattr(session, "commit", fail_commit)
         with pytest.raises(IntegrityError, match="commit rejected"):
-            await upload(session, access, tmp_path, 10, key, "file", part(b"contents"))
+            await upload_with_default_budgets(
+                session, access, tmp_path, 10, key, "file", part(b"contents")
+            )
     assert await files_in(tmp_path) == []
     async with db.sessionmaker() as session:
-        await upload(session, access, tmp_path, 10, key, "file", part(b"retry"))
+        await upload_with_default_budgets(
+            session, access, tmp_path, 10, key, "file", part(b"retry")
+        )
 
 
 @pytest.mark.parametrize("declared_length", [None, "5", "999999"])

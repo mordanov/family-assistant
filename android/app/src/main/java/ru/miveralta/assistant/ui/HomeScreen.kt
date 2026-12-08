@@ -50,6 +50,7 @@ internal enum class HomeDestination {
     SHOPPING,
     RECIPES,
     MOVIES,
+    GOOGLE_INTEGRATION,
     CALENDAR,
     NOTIFICATIONS,
     PROFILE,
@@ -68,6 +69,7 @@ internal fun HomeScreen(
     val scope = rememberCoroutineScope()
     val incomingShare by viewModel.incomingShare.collectAsState()
     val notificationEvent by viewModel.notificationOpenEvent.collectAsState()
+    val googleCallbackEvent by viewModel.googleOAuthNavigationEvent.collectAsState()
     var destination by remember { mutableStateOf(HomeDestination.CHAT) }
     var confirmLogout by remember { mutableStateOf(false) }
 
@@ -76,6 +78,11 @@ internal fun HomeScreen(
     }
     LaunchedEffect(notificationEvent?.sequence) {
         if (notificationEvent != null) destination = HomeDestination.NOTIFICATIONS
+    }
+    LaunchedEffect(googleCallbackEvent.sequence) {
+        if (googleCallbackEvent.owner == me.device.id && googleCallbackEvent.sequence > 0) {
+            destination = HomeDestination.GOOGLE_INTEGRATION
+        }
     }
 
     ModalNavigationDrawer(
@@ -124,6 +131,21 @@ internal fun HomeScreen(
                     viewModel,
                     Modifier.padding(padding),
                     onReviewInInbox = { destination = HomeDestination.INBOX },
+                )
+                HomeDestination.MOVIES -> MoviesScreen(
+                    me.device.id,
+                    viewModel,
+                    Modifier.padding(padding),
+                )
+                HomeDestination.GOOGLE_INTEGRATION -> GoogleIntegrationScreen(
+                    me.device.id,
+                    viewModel,
+                    Modifier.padding(padding),
+                )
+                HomeDestination.CALENDAR -> CalendarScreen(
+                    me.device.id,
+                    viewModel,
+                    Modifier.padding(padding),
                 )
                 HomeDestination.NOTIFICATIONS -> NotificationsScreen(
                     me.device.id,
@@ -213,6 +235,7 @@ internal fun HomeDestination.label() = when (this) {
     HomeDestination.SHOPPING -> R.string.destination_shopping
     HomeDestination.RECIPES -> R.string.destination_recipes
     HomeDestination.MOVIES -> R.string.destination_movies
+    HomeDestination.GOOGLE_INTEGRATION -> R.string.destination_google_calendar
     HomeDestination.CALENDAR -> R.string.destination_calendar
     HomeDestination.NOTIFICATIONS -> R.string.destination_notifications
     HomeDestination.PROFILE -> R.string.destination_profile

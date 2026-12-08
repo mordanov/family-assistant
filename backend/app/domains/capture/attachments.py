@@ -8,7 +8,7 @@ from typing import BinaryIO, cast
 from uuid import UUID
 
 from fastapi import UploadFile
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +23,7 @@ from app.core.errors import ApiError, ErrorCode, error_body
 from app.core.ids import uuid7
 from app.domains.capture.attachment_models import UPLOAD_KEY_CONSTRAINT, AttachmentRow
 from app.domains.identity.content_access import ContentAccess
+from app.domains.identity.models import Family, User
 
 _CHUNK_BYTES = 64 * 1024
 _MULTIPART_OVERHEAD_BYTES = 64 * 1024
@@ -116,6 +117,8 @@ async def upload(
     access: ContentAccess,
     root: Path,
     max_bytes: int,
+    user_budget_bytes: int,
+    family_budget_bytes: int,
     key: UUID,
     kind: AttachmentKind,
     file: UploadFile,
@@ -148,8 +151,47 @@ async def upload(
             .returning(AttachmentRow)
         )
         try:
+            await db.scalar(
+                select(Family.id).where(Family.id == access.family_id).with_for_update()
+            )
+            await db.scalar(
+                select(User.id)
+                .where(
+                    User.id == access.member_id,
+                    User.family_id == access.family_id,
+                    User.status == "active",
+                )
+                .with_for_update()
+            )
             row = (await db.scalars(statement)).one_or_none()
             if row is not None:
+                user_used = int(
+                    (
+                        await db.scalar(
+                            select(func.coalesce(func.sum(AttachmentRow.size_bytes), 0)).where(
+                                AttachmentRow.family_id == access.family_id,
+                                AttachmentRow.created_by == access.member_id,
+                            )
+                        )
+                    )
+                    or 0
+                )
+                family_used = int(
+                    (
+                        await db.scalar(
+                            select(func.coalesce(func.sum(AttachmentRow.size_bytes), 0)).where(
+                                AttachmentRow.family_id == access.family_id
+                            )
+                        )
+                    )
+                    or 0
+                )
+                if user_used > user_budget_bytes or family_used > family_budget_bytes:
+                    raise ApiError(
+                        413,
+                        ErrorCode.PAYLOAD_TOO_LARGE,
+                        "Attachment storage budget exceeded",
+                    )
                 # The returned metadata must stay readable with expire_on_commit sessions.
                 db.expunge(row)
                 # A lost commit acknowledgement may leave a row referencing this file.

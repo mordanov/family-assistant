@@ -202,3 +202,55 @@
 - Retrying a `not_saved` draft refreshes its Kitchen reference/status; an explicit stale-edit refresh displays current Kitchen details beside the preserved draft and requires a fresh exact confirmation before PATCH. Search results are returned by the scoped Kitchen API.
 - Owner change cancels reads and clears notification/recipe state.
 **Source:** `android/app/src/main/java/ru/miveralta/assistant/{AppViewModel.kt,notifications/PushService.kt,ui/NotificationsScreen.kt,ui/RecipeStatusCard.kt}`.
+
+## Google OAuth flow
+
+**States:** pending, processing, ready, redeemed, expired\
+**Initial:** pending\
+**Transitions:**
+- Starting authorization creates a pending flow bound to the active User and Device with an expiring, hashed state verifier.
+- A matching unexpired provider callback moves pending → processing before server-side code exchange; state mismatch, replay or expiry is rejected.
+- Code exchange and read-only identity/calendar discovery success or failure moves processing → ready and issues one expiring opaque callback code.
+- The same authenticated User and Device redeem ready → redeemed once; a mismatched device/user or expired/replayed code is rejected.
+**Source:** `backend/app/domains/google/{models,service}.py`; `backend/app/api/v1/google.py`.
+
+## Google connection and calendar permissions
+
+**Connection states:** connected, needs_reauth, disconnected, error, revocation_pending\
+**Initial:** connected after successful server-side OAuth exchange and discovery\
+**Transitions:**
+- A successful refresh-token exchange or reauthorization creates/updates a connected provider identity.
+- Provider `invalid_grant` or an undecryptable refresh token moves connected → needs_reauth, erases the unusable refresh token and disables all calendar sharing/action permissions.
+- Owner disconnect disables sharing/actions immediately. With a decryptable token it moves to revocation_pending while the encrypted token is retained for provider revocation; success moves to disconnected and erases the token.
+- A provider revocation failure keeps the connection in revocation_pending with sharing/actions disabled; retrying disconnect repeats revocation. Starting another OAuth connection is blocked until revocation succeeds.
+- If no decryptable token is available, disconnect clears local credentials and moves directly to disconnected.
+- Calendar discovery creates or refreshes calendars with sharing and action permissions disabled by default; only the connection owner may explicitly change these flags.
+- Enabling actions is rejected unless the provider scope includes calendar event writes and Google reports calendar `writer` or `owner` access.
+**Source:** `backend/app/domains/google/{models,service,client}.py`; `backend/app/api/v1/google.py`.
+
+## Android Google integration screen
+
+**States:** unloaded, loading, ready, unavailable\
+**Initial:** unloaded for the active device owner\
+**Transitions:**
+- Opening the screen → loading; the app fetches integration status and refreshes calendar metadata for each connected account.
+- Successful reads → ready with account and calendar state; a failed account refresh re-fetches status and retains cached calendars only while the account remains connected.
+- A failed status re-fetch marks that account as error and clears its cached calendars; needs_reauth, disconnected, error, and revocation_pending accounts never retain calendar grants.
+- A failed status request → unavailable with a retry action.
+- Calendar sharing/action changes remain unchanged until the authenticated permission update succeeds; success replaces the displayed server state, and failure keeps the prior values.
+- Disconnect requires explicit confirmation; revocation_pending offers an explicit retry-disconnect action using the same authenticated DELETE; success reloads status and connected calendars.
+- A recognized OAuth callback moves the screen to the integration destination. Its completion code is removed from the Activity intent before one-use authenticated redemption; callback errors are shown without retaining provider error text.
+**Source:** `android/app/src/main/java/ru/miveralta/assistant/{AppViewModel.kt,GoogleOAuthCallback.kt,ui/GoogleIntegrationScreen.kt}`.
+
+## Privacy request
+
+**States:** awaiting_confirmation, pending, processing, completed, expired, failed\
+**Initial:** pending for export; awaiting_confirmation for deletion\
+**Transitions:**
+- A scoped, owner-bound idempotent request creates an export job or an exact-confirmation deletion request.
+- awaiting_confirmation → pending only when the owner submits the matching confirmation digest; user deletion revokes device sessions immediately, while family deletion requires an administrator.
+- pending → processing when a worker begins export or Assistant-data deletion. Before user/family deletion, the worker revokes stored Google refresh credentials; a provider failure preserves Assistant data and retries the request. Other retryable worker failures also preserve the request, while exhausted failures → failed.
+- failed → pending only when an administrator explicitly retries the request; this clears the failure code and queues a fresh job, while the failed-request list remains family-scoped.
+- Export processing → completed with a time-limited archive; retention cleanup → expired and removes the archive.
+- Deletion processing → completed after Assistant records, derived data, and files are removed. Raw audio for processed and needs_review captures expires on the configured retention schedule; failed captures remain. Provider-owned records are not deleted; the confirmation response identifies known partner records that remain.
+**Source:** `backend/app/domains/privacy/{service,processing,models}.py`; `backend/app/api/v1/{member,admin}.py`.

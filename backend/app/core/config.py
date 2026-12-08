@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     admin_static_dir: Path | None = None
     attachment_dir: Path = Path("data/attachments")
     attachment_max_bytes: int = Field(default=25 * 1024 * 1024, ge=1, le=100 * 1024 * 1024)
+    attachment_user_budget_bytes: int = Field(default=1024**3, ge=1, le=100 * 1024**3)
+    attachment_family_budget_bytes: int = Field(default=5 * 1024**3, ge=1, le=500 * 1024**3)
+    raw_audio_retention_days: int = Field(default=30, ge=1, le=3650)
+    privacy_export_retention_days: int = Field(default=7, ge=1, le=30)
+    audit_retention_days: int = Field(default=365, ge=1, le=3650)
     ai_enabled: bool = False
     openai_api_key: SecretStr | None = None
     openai_extraction_model: str | None = None
@@ -45,12 +50,20 @@ class Settings(BaseSettings):
     fcm_access_token: SecretStr | None = None
     family_kitchen_base_url: AnyHttpUrl | None = None
     family_kitchen_token: SecretStr | None = None
+    tmdb_api_key: SecretStr | None = None
+    movies_base_url: AnyHttpUrl | None = None
+    movies_token: SecretStr | None = None
+    google_oauth_client_id: str | None = None
+    google_oauth_client_secret: SecretStr | None = None
+    google_oauth_redirect_uri: AnyHttpUrl | None = None
 
     enrollment_ttl_seconds: int = 600
     enrollment_poll_interval_seconds: int = 3
     access_token_ttl_seconds: int = 900
     refresh_token_ttl_days: int = 90
     admin_session_ttl_seconds: int = 8 * 3600
+    google_oauth_state_ttl_seconds: int = 600
+    google_oauth_completion_ttl_seconds: int = 300
 
     @field_validator(
         "probe_token",
@@ -65,6 +78,12 @@ class Settings(BaseSettings):
         "fcm_access_token",
         "family_kitchen_base_url",
         "family_kitchen_token",
+        "tmdb_api_key",
+        "movies_base_url",
+        "movies_token",
+        "google_oauth_client_id",
+        "google_oauth_client_secret",
+        "google_oauth_redirect_uri",
         mode="before",
     )
     @classmethod
@@ -90,12 +109,47 @@ class Settings(BaseSettings):
             raise ValueError("FCM project ID and access token must be configured together")
         if (self.family_kitchen_base_url is None) != (self.family_kitchen_token is None):
             raise ValueError("Kitchen base URL and service token must be configured together")
+        if (self.movies_base_url is None) != (self.movies_token is None):
+            raise ValueError("Movies base URL and service token must be configured together")
+        if len(
+            [
+                value
+                for value in (
+                    self.google_oauth_client_id,
+                    self.google_oauth_client_secret,
+                    self.google_oauth_redirect_uri,
+                )
+                if value is not None
+            ]
+        ) not in (0, 3):
+            raise ValueError(
+                "Google OAuth client ID, client secret and redirect URI must be configured together"
+            )
+        if self.google_oauth_client_id is not None:
+            encryption_key = self.secret_key.get_secret_value() if self.secret_key else ""
+            if len(encryption_key) < 32:
+                raise ValueError(
+                    "Google OAuth requires MIVERALTA_SECRET_KEY (32+ characters) for token "
+                    "encryption"
+                )
         if (
             self.environment in (Environment.STAGING, Environment.PRODUCTION)
             and self.family_kitchen_base_url is not None
             and self.family_kitchen_base_url.scheme != "https"
         ):
             raise ValueError("Kitchen integration must use HTTPS outside local/test")
+        if (
+            self.environment in (Environment.STAGING, Environment.PRODUCTION)
+            and self.movies_base_url is not None
+            and self.movies_base_url.scheme != "https"
+        ):
+            raise ValueError("Movies integration must use HTTPS outside local/test")
+        if (
+            self.environment in (Environment.STAGING, Environment.PRODUCTION)
+            and self.google_oauth_redirect_uri is not None
+            and self.google_oauth_redirect_uri.scheme != "https"
+        ):
+            raise ValueError("Google OAuth redirect URI must use HTTPS outside local/test")
         if self.environment is Environment.PRODUCTION and self.probe_token is not None:
             raise ValueError("MIVERALTA_PROBE_TOKEN must not be set in production")
         if self.environment in (Environment.STAGING, Environment.PRODUCTION):
@@ -116,6 +170,16 @@ class Settings(BaseSettings):
     @property
     def probe_enabled(self) -> bool:
         return self.environment is not Environment.PRODUCTION and self.probe_token is not None
+
+    @property
+    def google_oauth_configured(self) -> bool:
+        return (
+            self.google_oauth_client_id is not None
+            and self.google_oauth_client_secret is not None
+            and self.google_oauth_redirect_uri is not None
+            and self.secret_key is not None
+            and len(self.secret_key.get_secret_value()) >= 32
+        )
 
 
 @lru_cache

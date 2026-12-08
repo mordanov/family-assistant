@@ -84,10 +84,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         receive(intent)
     }
 
     private fun receive(intent: Intent) {
+        if (viewModel.receiveGoogleOAuth(intent)) return
         if (viewModel.receiveNotification(intent)) return
         if (intent.action in setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE) && !viewModel.receiveShare(intent)) {
             Toast.makeText(this, R.string.capture_sign_in_to_share, Toast.LENGTH_LONG).show()

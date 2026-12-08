@@ -33,8 +33,14 @@ from app.api.v1.schemas.admin import (
 from app.api.v1.schemas.assistant import IntegrationStatus
 from app.api.v1.schemas.common import ERROR_RESPONSES, Page
 from app.api.v1.schemas.member import DeviceInfo
-from app.api.v1.security import ADMIN_SESSION_COOKIE, Cursor, Limit
+from app.api.v1.security import ADMIN_SESSION_COOKIE, Cursor, IdempotencyKey, Limit
 from app.domains.identity import admin_auth, enrollment, members, models
+from app.domains.privacy import service as privacy_service
+from app.domains.privacy.contracts import (
+    PrivacyRequestConfirm,
+    PrivacyRequestCreate,
+    PrivacyRequestView,
+)
 
 router = APIRouter(prefix="/api/v1/admin", responses=ERROR_RESPONSES)
 
@@ -132,6 +138,71 @@ async def admin_logout(principal: AdminMutation, response: Response, db: DbSessi
 @router.get("/auth/me", tags=["admin-auth"], response_model=AdminMe)
 async def admin_me(principal: Admin) -> AdminMe:
     return _admin_me(principal)
+
+
+@router.post(
+    "/privacy/requests",
+    tags=["privacy"],
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=PrivacyRequestView,
+)
+async def create_family_deletion(
+    body: PrivacyRequestCreate,
+    principal: AdminMutation,
+    db: DbSession,
+    settings: AppSettings,
+    request: Request,
+    idempotency_key: IdempotencyKey,
+) -> PrivacyRequestView:
+    rate_limit(request, "privacy-request", str(principal.user.id), limit=5, window_seconds=3600)
+    result, _ = await privacy_service.create_family_deletion(
+        db, settings, principal.user, idempotency_key, body
+    )
+    return result
+
+
+@router.post(
+    "/privacy/requests/{request_id}/confirm",
+    tags=["privacy"],
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=PrivacyRequestView,
+)
+async def confirm_family_deletion(
+    request_id: UUID,
+    body: PrivacyRequestConfirm,
+    principal: AdminMutation,
+    db: DbSession,
+    request: Request,
+) -> PrivacyRequestView:
+    rate_limit(request, "privacy-confirm", str(principal.user.id), limit=5, window_seconds=3600)
+    return await privacy_service.confirm_family_delete(
+        db, principal.user, request_id, body.action_digest
+    )
+
+
+@router.get(
+    "/privacy/requests/failed",
+    tags=["privacy"],
+    response_model=list[PrivacyRequestView],
+)
+async def list_failed_privacy_requests(principal: Admin, db: DbSession) -> list[PrivacyRequestView]:
+    return await privacy_service.list_failed_requests(db, principal.user)
+
+
+@router.post(
+    "/privacy/requests/{request_id}/retry",
+    tags=["privacy"],
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=PrivacyRequestView,
+)
+async def retry_failed_privacy_request(
+    request_id: UUID,
+    principal: AdminMutation,
+    db: DbSession,
+    request: Request,
+) -> PrivacyRequestView:
+    rate_limit(request, "privacy-retry", str(principal.user.id), limit=10, window_seconds=3600)
+    return await privacy_service.retry_failed_request(db, principal.user, request_id)
 
 
 # --- Enrollment ----------------------------------------------------------------------------

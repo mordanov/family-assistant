@@ -56,6 +56,9 @@ class ContractFixturesTest {
         "KitchenRecipeRef" to KitchenRecipeRef.serializer(),
         "KitchenRecipeDetails" to KitchenRecipeDetails.serializer(),
         "RecipeRefreshView" to RecipeRefreshResult.serializer(),
+        "GoogleCalendarEventView" to GoogleCalendarEvent.serializer(),
+        "GoogleCalendarActionCreate" to GoogleCalendarActionCreate.serializer(),
+        "GoogleCalendarActionView" to GoogleCalendarAction.serializer(),
     )
 
     private val fixtures: List<File> =

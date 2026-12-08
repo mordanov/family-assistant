@@ -20,6 +20,7 @@ from app.api.v1.schemas import (
     trips,
 )
 from app.api.v1.schemas.common import Page
+from app.domains.google import contracts as google_contracts
 from app.domains.recipes import contracts as recipe_contracts
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
@@ -43,6 +44,7 @@ MODELS: dict[str, Any] = {
         notifications,
         recipes,
         recipe_contracts,
+        google_contracts,
     )
     for name, obj in vars(module).items()
     if isinstance(obj, type) and issubclass(obj, common.ApiModel) and obj is not common.ApiModel

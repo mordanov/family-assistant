@@ -4,6 +4,7 @@ import java.io.IOException
 import java.time.Instant
 import java.util.UUID
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertCountEquals
@@ -194,6 +195,25 @@ class ChatScreenTest {
         composeRule.onAllNodesWithText("Admin").assertCountEquals(0)
         composeRule.onNodeWithText("Search").performClick()
         composeRule.runOnIdle { assertEquals(HomeDestination.SEARCH, selected.value) }
+    }
+
+    @Test
+    fun moviesIsAvailableFromTheHomeDrawer() {
+        val selected = mutableStateOf(HomeDestination.CHAT)
+        composeRule.setContent {
+            MaterialTheme {
+                HomeDrawer(
+                    selected = selected.value,
+                    displayName = "Anna",
+                    familyName = "Family",
+                    onSelect = { selected.value = it },
+                    onSignOut = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Movies").performScrollTo().performClick()
+        composeRule.runOnIdle { assertEquals(HomeDestination.MOVIES, selected.value) }
     }
 
     @Test

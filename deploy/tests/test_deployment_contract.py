@@ -1,0 +1,293 @@
+import contextlib
+import importlib.util
+import io
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = ROOT / ".github/workflows/build-deploy.yml"
+STAGING_SPEC = importlib.util.spec_from_file_location(
+    "staging", ROOT / "deploy/scripts/staging.py"
+)
+assert STAGING_SPEC is not None and STAGING_SPEC.loader is not None
+staging = importlib.util.module_from_spec(STAGING_SPEC)
+STAGING_SPEC.loader.exec_module(staging)
+IMAGE_REFERENCE = (
+    "ghcr.io/acme/miveralta-assistant-backend@sha256:"
+    + "a" * 64
+)
+
+
+class DeploymentContractTests(unittest.TestCase):
+    def read_contract_file(self, relative_path: str) -> str:
+        path = ROOT / relative_path
+        self.assertTrue(path.is_file(), f"Required deployment file is missing: {relative_path}")
+        return path.read_text()
+
+    def test_publication_is_main_only_and_waits_for_checks(self) -> None:
+        workflow = WORKFLOW.read_text()
+        self.assertRegex(workflow, r"push:\s*\n\s+branches:\s*\[main\]")
+        self.assertIn("pull_request:", workflow)
+        self.assertRegex(workflow, r"publish-backend:[\s\S]*?needs:\s*tests")
+        self.assertRegex(workflow, r"github\.ref == 'refs/heads/main'")
+
+    def test_backend_ci_checks_migration_parity(self) -> None:
+        workflow = self.read_contract_file(".github/workflows/tests.yml")
+        self.assertIn("poetry run alembic check", workflow)
+
+    def test_staging_uses_the_published_digest_and_cleans_only_its_project(self) -> None:
+        staging = self.read_contract_file("deploy/scripts/staging.py")
+        for required in (
+            "image = sys.argv[1]",
+            "miv-stage-",
+            "--project-name",
+            '"--no-deps", "migrate"',
+            'wait_for_compose_health(compose, env, "db")',
+            "/health/ready",
+            "/admin/",
+            '"worker", "scheduler"',
+            "--volumes",
+            "--env-file",
+            "/dev/null",
+            'MIVERALTA_OPENAI_API_KEY": ""',
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, staging)
+        self.assertEqual(staging.count('compose("run", "--rm", "--no-deps", "migrate")'), 1)
+        self.assertRegex(staging, r"finally:[\s\S]*?down[\s\S]*?--volumes")
+
+    def test_staging_rejects_a_mutable_tag_before_starting_compose(self) -> None:
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "deploy/scripts/staging.py"),
+                "ghcr.io/acme/miveralta-assistant-backend:latest",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("immutable Assistant image digest", result.stderr)
+
+    def test_staging_supports_standalone_compose_v2_when_plugin_is_unavailable(self) -> None:
+        self.assertTrue(hasattr(staging, "find_compose_command"))
+
+        def which(command: str) -> str | None:
+            return {
+                "docker": "/usr/local/bin/docker",
+                "docker-compose": "/usr/local/bin/docker-compose",
+            }.get(command)
+
+        with (
+            patch.object(staging.shutil, "which", side_effect=which),
+            patch.object(
+                staging.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(
+                    ["docker", "compose", "version"], 1
+                ),
+            ),
+        ):
+            self.assertEqual(staging.find_compose_command(), ["docker-compose"])
+
+    def test_local_staging_runs_without_github_run_ids_and_cleans_its_project(self) -> None:
+        commands: list[list[str]] = []
+        compose_environments: list[dict[str, str]] = []
+
+        def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            if command == ["docker", "compose", "version"]:
+                return subprocess.CompletedProcess(
+                    command, 1, stdout="", stderr="plugin unavailable"
+                )
+            if command[:3] == ["docker", "context", "inspect"]:
+                return subprocess.CompletedProcess(
+                    command, 0, stdout="unix:///tmp/local-docker.sock\n", stderr=""
+                )
+            commands.append(command)
+            environment = kwargs.get("env")
+            assert isinstance(environment, dict)
+            compose_environments.append(environment)
+            stdout = "127.0.0.1:49152\n" if command[-3] == "port" else ""
+            return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+
+        def which(command: str) -> str | None:
+            return {
+                "docker": "/usr/local/bin/docker",
+                "docker-compose": "/usr/local/bin/docker-compose",
+            }.get(command)
+
+        with (
+            patch.object(staging.shutil, "which", side_effect=which),
+            patch.object(staging.subprocess, "run", side_effect=run),
+            patch.object(staging, "wait_for_compose_health", return_value=True),
+            patch.object(staging, "wait_for_http", return_value=True),
+            patch.object(staging.sys, "argv", ["staging.py", IMAGE_REFERENCE]),
+            patch.dict(
+                staging.os.environ,
+                {
+                    "GITHUB_RUN_ID": "",
+                    "GITHUB_RUN_ATTEMPT": "",
+                    "DOCKER_HOST": "tcp://remote.example:2376",
+                    "DOCKER_CONTEXT": "remote",
+                },
+            ),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(staging.main(), 0)
+
+        project_names = [
+            command[command.index("--project-name") + 1]
+            for command in commands
+        ]
+        self.assertTrue(all(command[0] == "docker-compose" for command in commands))
+        self.assertTrue(project_names)
+        self.assertTrue(all(name.startswith("miv-stage-local-") for name in project_names))
+        self.assertEqual(len(set(project_names)), 1)
+        self.assertEqual(commands[-1][-3:], ["down", "--volumes", "--remove-orphans"])
+        self.assertTrue(compose_environments)
+        self.assertTrue(
+            all(
+                environment.get("DOCKER_HOST") == "unix:///tmp/local-docker.sock"
+                and "DOCKER_CONTEXT" not in environment
+                for environment in compose_environments
+            )
+        )
+
+    def test_local_staging_rejects_a_remote_docker_endpoint_before_compose(self) -> None:
+        commands: list[list[str]] = []
+        stderr = io.StringIO()
+
+        def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            commands.append(command)
+            if command == ["docker", "compose", "version"]:
+                return subprocess.CompletedProcess(command, 1, stdout="", stderr="unavailable")
+            if command[:3] == ["docker", "context", "inspect"]:
+                return subprocess.CompletedProcess(
+                    command, 0, stdout="ssh://user@remote.example\n", stderr=""
+                )
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+        def which(command: str) -> str | None:
+            return {
+                "docker": "/usr/local/bin/docker",
+                "docker-compose": "/usr/local/bin/docker-compose",
+            }.get(command)
+
+        with (
+            patch.object(staging.shutil, "which", side_effect=which),
+            patch.object(staging.subprocess, "run", side_effect=run),
+            patch.object(staging.sys, "argv", ["staging.py", IMAGE_REFERENCE]),
+            patch.dict(staging.os.environ, {"DOCKER_HOST": "", "DOCKER_CONTEXT": ""}),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(stderr),
+        ):
+            self.assertEqual(staging.main(), 1)
+
+        self.assertIn("local Docker daemon", stderr.getvalue())
+        self.assertFalse(any(command[0] == "docker-compose" for command in commands))
+
+    def test_production_uses_pinned_ssh_and_remote_service_allowlist(self) -> None:
+        promote = self.read_contract_file("deploy/scripts/promote.sh")
+        remote = self.read_contract_file("deploy/scripts/production-remote.sh")
+        self.assertIn("StrictHostKeyChecking=yes", promote)
+        self.assertIn("UserKnownHostsFile=", promote)
+        self.assertIn("ssh-keygen -F", promote)
+        self.assertNotIn("ssh-keyscan", promote)
+        for service in (
+            "assistant-api",
+            "assistant-worker",
+            "assistant-scheduler",
+            "assistant-migrate",
+        ):
+            with self.subTest(service=service):
+                self.assertIn(service, remote)
+        self.assertEqual(remote.count("run --rm --no-deps assistant-migrate"), 1)
+        self.assertIn("https://assistant.miveralta.ru/health/ready", remote)
+        self.assertIn("https://assistant.miveralta.ru/admin/", remote)
+        self.assertIn('ASSISTANT_ENVIRONMENT=production', remote)
+        self.assertIn('ASSISTANT_PROBE_TOKEN=', remote)
+        self.assertIn('restore_previous_image "migration failure"', remote)
+        self.assertNotIn('"down"', remote)
+        self.assertIn("ROLLBACK_SCHEMA_COMPATIBLE", remote)
+
+    def test_production_promoter_rejects_a_mutable_tag_before_ssh(self) -> None:
+        result = subprocess.run(
+            [
+                "bash",
+                str(ROOT / "deploy/scripts/promote.sh"),
+                "ghcr.io/acme/miveralta-assistant-backend:latest",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("immutable Assistant image digest", result.stderr)
+
+    def test_promotion_is_manual_and_uses_a_successful_main_run_artifact(self) -> None:
+        workflow = WORKFLOW.read_text()
+        self.assertRegex(workflow, r"workflow_dispatch:")
+        self.assertIn("staging_run_id", workflow)
+        self.assertIn("needs.publish-backend.outputs.image_reference", workflow)
+        self.assertIn("rollback_schema_compatible", workflow)
+        self.assertIn("default: false", workflow)
+        self.assertIn("environment:\n      name: production", workflow)
+        self.assertIn("head_branch", workflow)
+        self.assertIn("conclusion", workflow)
+        self.assertIn("actions/download-artifact", workflow)
+        self.assertIn("overwrite: true", workflow)
+        self.assertIn("run-id:", workflow)
+        self.assertRegex(workflow, r"ghcr\.io/[^ ]+@sha256:")
+        self.assertIn("github.ref == 'refs/heads/main'", workflow)
+        promotion = workflow.split("  promote-production:", 1)[1]
+        self.assertNotIn("docker/build-push-action", promotion)
+
+    def test_deployment_setup_documents_external_protection_requirements(self) -> None:
+        readme = (ROOT / "deploy/README.md").read_text()
+        for required in (
+            "production",
+            "required reviewers",
+            "PRODUCTION_WEB_FOLDERS_DIR",
+            "PRODUCTION_SSH_KNOWN_HOSTS",
+            "staging_run_id",
+            "digest",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required.lower(), readme.lower())
+
+    def test_google_oauth_credentials_are_scoped_to_the_api_service(self) -> None:
+        compose = self.read_contract_file("deploy/web-folders/compose.snippet.yaml")
+        api_env = compose.split("  assistant-api:", 1)[1].split("  assistant-worker:", 1)[0]
+        worker_env = compose.split("  assistant-worker:", 1)[1].split("  assistant-scheduler:", 1)[0]
+        for setting in (
+            "MIVERALTA_GOOGLE_OAUTH_CLIENT_ID: ${ASSISTANT_GOOGLE_OAUTH_CLIENT_ID:-}",
+            "MIVERALTA_GOOGLE_OAUTH_CLIENT_SECRET: ${ASSISTANT_GOOGLE_OAUTH_CLIENT_SECRET:-}",
+            "MIVERALTA_GOOGLE_OAUTH_REDIRECT_URI: ${ASSISTANT_GOOGLE_OAUTH_REDIRECT_URI:-}",
+        ):
+            with self.subTest(setting=setting):
+                self.assertIn(setting, api_env)
+                self.assertNotIn(setting.split(":", 1)[0], worker_env)
+
+    def test_movie_partner_credentials_are_scoped_to_the_api_service(self) -> None:
+        compose = self.read_contract_file("deploy/web-folders/compose.snippet.yaml")
+        api_env = compose.split("  assistant-api:", 1)[1].split("  assistant-worker:", 1)[0]
+        worker_env = compose.split("  assistant-worker:", 1)[1].split("  assistant-scheduler:", 1)[0]
+        for setting in (
+            "MIVERALTA_TMDB_API_KEY: ${ASSISTANT_TMDB_API_KEY:-}",
+            "MIVERALTA_MOVIES_BASE_URL: ${ASSISTANT_MOVIES_BASE_URL:-}",
+            "MIVERALTA_MOVIES_TOKEN: ${ASSISTANT_MOVIES_TOKEN:-}",
+        ):
+            with self.subTest(setting=setting):
+                self.assertIn(setting, api_env)
+                self.assertNotIn(setting.split(":", 1)[0], worker_env)
+
+
+if __name__ == "__main__":
+    unittest.main()

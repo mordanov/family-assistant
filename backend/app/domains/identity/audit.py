@@ -20,6 +20,20 @@ class Actor:
 
 SYSTEM = Actor("system", None, "system")
 PENDING_DEVICE = Actor("anonymous", None, "pending device")
+_SAFE_METADATA_KEYS = frozenset(
+    {
+        "decision",
+        "device_id",
+        "devices_revoked",
+        "idempotency_key",
+        "intent",
+        "outcome",
+        "scope",
+        "stage",
+        "user_id",
+        "username_hash",
+    }
+)
 
 
 def record(
@@ -39,12 +53,18 @@ def record(
             family_id=family_id,
             actor_type=actor.type,
             actor_id=actor.id,
-            actor_label=actor.label[:100],
+            actor_label=actor.type,
             action=action,
             outcome=outcome,
             target_type=target_type,
             target_id=target_id,
-            metadata_=metadata or {},
+            metadata_={
+                key: value
+                for key, value in (metadata or {}).items()
+                if key in _SAFE_METADATA_KEYS
+                and isinstance(value, (str, int, bool))
+                and len(str(value)) <= 100
+            },
         )
     )
 

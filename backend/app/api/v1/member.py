@@ -79,18 +79,25 @@ from app.api.v1.security import (
     Cursor,
     IdempotencyKey,
     Limit,
-    not_implemented,
 )
 from app.core.clock import utcnow
 from app.core.errors import ApiError, ErrorCode
 from app.domains.capture import actions, attachments, conversation
 from app.domains.capture import service as captures
 from app.domains.capture.models import CaptureRow
+from app.domains.google import service as google_service
 from app.domains.ideas import service as ideas
 from app.domains.identity import enrollment, models, sessions
 from app.domains.knowledge import embeddings as knowledge_embeddings
 from app.domains.knowledge import relationships as knowledge_relationships
 from app.domains.knowledge import search as knowledge_search
+from app.domains.privacy import service as privacy_service
+from app.domains.privacy.contracts import (
+    PrivacyRequestConfirm,
+    PrivacyRequestCreate,
+    PrivacyRequestView,
+    PrivacyUsage,
+)
 from app.domains.recipes import service as recipe_service
 from app.domains.recipes.client import (
     FamilyKitchenClient,
@@ -565,6 +572,89 @@ async def get_me(member: Member) -> Me:
 # --- Family ----------------------------------------------------------------------------------
 
 
+@router.post(
+    "/privacy/requests",
+    tags=["privacy"],
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=PrivacyRequestView,
+)
+async def create_privacy_request(
+    body: PrivacyRequestCreate,
+    member: Member,
+    db: DbSession,
+    settings: AppSettings,
+    request: Request,
+    idempotency_key: IdempotencyKey,
+) -> PrivacyRequestView:
+    rate_limit(request, "privacy-request", str(member.user.id), limit=5, window_seconds=3600)
+    result, _ = await privacy_service.create(db, settings, member.user, idempotency_key, body)
+    return result
+
+
+@router.get(
+    "/privacy/requests/{request_id}",
+    tags=["privacy"],
+    response_model=PrivacyRequestView,
+)
+async def get_privacy_request(
+    request_id: UUID, member: Member, db: DbSession
+) -> PrivacyRequestView:
+    return await privacy_service.view_request(db, member.user, request_id)
+
+
+@router.get("/privacy/usage", tags=["privacy"], response_model=PrivacyUsage)
+async def get_privacy_usage(member: Member, db: DbSession, settings: AppSettings) -> PrivacyUsage:
+    return await privacy_service.usage(db, settings, member.user)
+
+
+@router.get(
+    "/privacy/requests/{request_id}/download",
+    tags=["privacy"],
+    response_class=FileResponse,
+)
+async def download_privacy_export(
+    request_id: UUID,
+    member: Member,
+    db: DbSession,
+    settings: AppSettings,
+) -> FileResponse:
+    row = await privacy_service.get_request(db, member.user, request_id)
+    if row.operation != "export" or row.status != "completed":
+        raise ApiError(409, ErrorCode.CONFLICT, "Privacy export is not ready")
+    path = settings.attachment_dir / "privacy-exports" / f"{row.id}.zip"
+    if not path.is_file():
+        raise ApiError(404, ErrorCode.NOT_FOUND, "Privacy export is unavailable")
+    return FileResponse(
+        path,
+        media_type="application/zip",
+        filename=f"miveralta-export-{row.id}.zip",
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.post(
+    "/privacy/requests/{request_id}/confirm",
+    tags=["privacy"],
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=PrivacyRequestView,
+)
+async def confirm_privacy_deletion(
+    request_id: UUID,
+    body: PrivacyRequestConfirm,
+    member: Member,
+    db: DbSession,
+    settings: AppSettings,
+    request: Request,
+) -> PrivacyRequestView:
+    rate_limit(request, "privacy-confirm", str(member.user.id), limit=5, window_seconds=3600)
+    return await privacy_service.confirm_delete(
+        db, settings, member.user, request_id, body.action_digest
+    )
+
+
 @router.get("/families/current", tags=["family"], response_model=FamilySummary)
 async def get_family(member: Member) -> FamilySummary:
     family = member.family
@@ -606,17 +696,22 @@ async def get_family_settings(member: Member) -> FamilySettings:
 )
 async def upload_attachment(
     access: MemberContent,
+    member: Member,
     db: DbSession,
     settings: AppSettings,
+    request: Request,
     idempotency_key: IdempotencyKey,
     kind: Annotated[AttachmentKind, Form()],
     file: Annotated[UploadFile, File()],
 ) -> Attachment:
+    rate_limit(request, "attachment-upload", str(member.user.id), limit=60, window_seconds=3600)
     row = await attachments.upload(
         db,
         access,
         settings.attachment_dir,
         settings.attachment_max_bytes,
+        settings.attachment_user_budget_bytes,
+        settings.attachment_family_budget_bytes,
         idempotency_key,
         kind,
         file,
@@ -968,5 +1063,35 @@ async def list_actions(
 
 
 @router.get("/integrations", tags=["integrations"], response_model=list[IntegrationStatus])
-async def list_integrations(access: MemberContent) -> list[IntegrationStatus]:
-    not_implemented()
+async def list_integrations(
+    principal: Member, db: DbSession, settings: AppSettings
+) -> list[IntegrationStatus]:
+    google = await google_service.integration_status(db, settings, principal)
+    sole_connection = google.connections[0] if len(google.connections) == 1 else None
+    return [
+        IntegrationStatus(
+            provider="google",
+            scope="user",
+            status=google.status,
+            account_label=sole_connection.email if sole_connection else None,
+            connected_at=sole_connection.connected_at if sole_connection else None,
+        ),
+        IntegrationStatus(
+            provider="movies",
+            scope="family",
+            status=(
+                "connected"
+                if settings.tmdb_api_key and settings.movies_base_url and settings.movies_token
+                else "not_configured"
+            ),
+        ),
+        IntegrationStatus(
+            provider="kitchen",
+            scope="family",
+            status=(
+                "connected"
+                if settings.family_kitchen_base_url and settings.family_kitchen_token
+                else "not_configured"
+            ),
+        ),
+    ]
