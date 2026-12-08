@@ -138,9 +138,14 @@ _Avoid_: Backup
 <!-- source: docs/superpowers/specs/2026-12-08-miveralta-miv20-24-design.md:92-99; docs/miveralta_assistant_specification_v1.3.md:2008-2016 -->
 
 **Deletion request**:
-An explicit authorized request to remove Assistant-managed data and derived material; Google refresh credentials are revoked before local deletion, and revocation failures keep cleanup retryable. Preserved family-visible records have former-member attribution, while Assistant references to Kitchen, Movies, and Google Calendar are removed and known partner-owned records are reported as remaining. Partner records are changed only through their owning service's authorization.
+An explicit authorized request to remove Assistant-managed data and derived material; Google refresh credentials are revoked before local deletion, and revocation failures keep cleanup retryable. Preserved family-visible records have former-member attribution, while Assistant references to Kitchen, Movies, and Google Calendar are removed and known partner-owned records are reported as remaining. Partner records are changed only through their owning service's authorization. Android can create a fresh request after a user deletion request fails or expires.
 _Avoid_: Disconnect
 <!-- source: docs/superpowers/specs/2026-12-08-miveralta-miv20-24-design.md:100-109; docs/miveralta_assistant_specification_v1.3.md:2008-2016 -->
+
+**Privacy deletion receipt**:
+The server's deletion-confirmation response, retained in encrypted Android session storage after device revocation until the user acknowledges the partner-data report.
+_Avoid_: Deletion status
+<!-- source: android/app/src/main/java/ru/miveralta/assistant/PrivacyState.kt; android/app/src/main/java/ru/miveralta/assistant/session/SessionStore.kt -->
 
 **Retention policy**:
 A configurable cleanup rule for Assistant-owned data; processed raw audio, export archives, and audit events have independent retention periods, while derived indexes and references follow their source record's lifecycle.

@@ -8,6 +8,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
+import okhttp3.ResponseBody
 import retrofit2.HttpException
 import retrofit2.Response
 import retrofit2.Retrofit
@@ -23,6 +24,7 @@ import retrofit2.http.Path
 import retrofit2.http.Part
 import retrofit2.http.PUT
 import retrofit2.http.Query
+import retrofit2.http.Streaming
 import ru.miveralta.assistant.api.model.ApiJson
 import ru.miveralta.assistant.api.model.Attachment
 import ru.miveralta.assistant.api.model.Conversation
@@ -54,6 +56,10 @@ import ru.miveralta.assistant.api.model.Me
 import ru.miveralta.assistant.api.model.NotificationHistoryItem
 import ru.miveralta.assistant.api.model.NotificationPreferences
 import ru.miveralta.assistant.api.model.Page
+import ru.miveralta.assistant.api.model.PrivacyRequestConfirm
+import ru.miveralta.assistant.api.model.PrivacyRequestCreate
+import ru.miveralta.assistant.api.model.PrivacyRequestView
+import ru.miveralta.assistant.api.model.PrivacyUsage
 import ru.miveralta.assistant.api.model.PreparationItem
 import ru.miveralta.assistant.api.model.PreparationItemPatch
 import ru.miveralta.assistant.api.model.RelationshipDecision
@@ -285,6 +291,22 @@ interface AuthApi {
         actionDigest: String,
     ): GoogleCalendarAction =
         throw UnsupportedOperationException("resolveGoogleCalendarAction is not configured")
+    suspend fun privacyUsage(accessToken: String): PrivacyUsage =
+        throw UnsupportedOperationException("privacyUsage is not configured")
+    suspend fun createPrivacyRequest(
+        accessToken: String,
+        idempotencyKey: UUID,
+        body: PrivacyRequestCreate,
+    ): PrivacyRequestView = throw UnsupportedOperationException("createPrivacyRequest is not configured")
+    suspend fun privacyRequest(accessToken: String, requestId: UUID): PrivacyRequestView =
+        throw UnsupportedOperationException("privacyRequest is not configured")
+    suspend fun confirmPrivacyDeletion(
+        accessToken: String,
+        requestId: UUID,
+        actionDigest: String,
+    ): PrivacyRequestView = throw UnsupportedOperationException("confirmPrivacyDeletion is not configured")
+    suspend fun downloadPrivacyExport(accessToken: String, requestId: UUID): ResponseBody =
+        throw UnsupportedOperationException("downloadPrivacyExport is not configured")
 }
 
 private interface AuthService {
@@ -719,6 +741,36 @@ private interface AuthService {
         @Path("actionId") actionId: String,
         @Body body: GoogleCalendarActionResolve,
     ): GoogleCalendarAction
+
+    @GET("api/v1/privacy/usage")
+    suspend fun privacyUsage(@Header("Authorization") bearer: String): PrivacyUsage
+
+    @POST("api/v1/privacy/requests")
+    suspend fun createPrivacyRequest(
+        @Header("Authorization") bearer: String,
+        @Header("Idempotency-Key") key: String,
+        @Body body: PrivacyRequestCreate,
+    ): PrivacyRequestView
+
+    @GET("api/v1/privacy/requests/{requestId}")
+    suspend fun privacyRequest(
+        @Header("Authorization") bearer: String,
+        @Path("requestId") requestId: String,
+    ): PrivacyRequestView
+
+    @POST("api/v1/privacy/requests/{requestId}/confirm")
+    suspend fun confirmPrivacyDeletion(
+        @Header("Authorization") bearer: String,
+        @Path("requestId") requestId: String,
+        @Body body: PrivacyRequestConfirm,
+    ): PrivacyRequestView
+
+    @Streaming
+    @GET("api/v1/privacy/requests/{requestId}/download")
+    suspend fun downloadPrivacyExport(
+        @Header("Authorization") bearer: String,
+        @Path("requestId") requestId: String,
+    ): ResponseBody
 }
 
 class RetrofitAuthApi(baseUrl: String, httpClient: OkHttpClient = OkHttpClient()) : AuthApi {
@@ -1069,6 +1121,35 @@ class RetrofitAuthApi(baseUrl: String, httpClient: OkHttpClient = OkHttpClient()
             GoogleCalendarActionResolve(actionDigest),
         )
     }
+
+    override suspend fun privacyUsage(accessToken: String) =
+        call { service.privacyUsage(bearer(accessToken)) }
+
+    override suspend fun createPrivacyRequest(
+        accessToken: String,
+        idempotencyKey: UUID,
+        body: PrivacyRequestCreate,
+    ) = call {
+        service.createPrivacyRequest(bearer(accessToken), idempotencyKey.toString(), body)
+    }
+
+    override suspend fun privacyRequest(accessToken: String, requestId: UUID) =
+        call { service.privacyRequest(bearer(accessToken), requestId.toString()) }
+
+    override suspend fun confirmPrivacyDeletion(
+        accessToken: String,
+        requestId: UUID,
+        actionDigest: String,
+    ) = call {
+        service.confirmPrivacyDeletion(
+            bearer(accessToken),
+            requestId.toString(),
+            PrivacyRequestConfirm(actionDigest),
+        )
+    }
+
+    override suspend fun downloadPrivacyExport(accessToken: String, requestId: UUID) =
+        call { service.downloadPrivacyExport(bearer(accessToken), requestId.toString()) }
 
     private fun bearer(token: String) = "Bearer $token"
 

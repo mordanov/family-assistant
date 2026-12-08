@@ -70,8 +70,19 @@ internal fun HomeScreen(
     val incomingShare by viewModel.incomingShare.collectAsState()
     val notificationEvent by viewModel.notificationOpenEvent.collectAsState()
     val googleCallbackEvent by viewModel.googleOAuthNavigationEvent.collectAsState()
+    val privacyState by viewModel.privacy.collectAsState()
     var destination by remember { mutableStateOf(HomeDestination.CHAT) }
     var confirmLogout by remember { mutableStateOf(false) }
+
+    if (privacyState.deletionConfirmed != null) {
+        PrivacyScreen(
+            me.device.id,
+            me.user.displayName,
+            me.family.name,
+            viewModel,
+        )
+        return
+    }
 
     LaunchedEffect(incomingShare?.owner) {
         if (incomingShare?.owner == me.device.id) destination = HomeDestination.CHAT
@@ -152,6 +163,13 @@ internal fun HomeScreen(
                     viewModel,
                     Modifier.padding(padding),
                     onRequestNotificationPermission,
+                )
+                HomeDestination.PROFILE -> PrivacyScreen(
+                    me.device.id,
+                    me.user.displayName,
+                    me.family.name,
+                    viewModel,
+                    Modifier.padding(padding),
                 )
                 else -> UnavailableScreen(destination, Modifier.padding(padding))
             }

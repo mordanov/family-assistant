@@ -11,12 +11,14 @@ import java.time.OffsetDateTime
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.miveralta.assistant.api.model.DeviceInfo
 import ru.miveralta.assistant.api.model.DeviceSession
 import ru.miveralta.assistant.api.model.Interaction
@@ -52,6 +54,9 @@ import ru.miveralta.assistant.api.model.Idea
 import ru.miveralta.assistant.api.model.IdeaCreate
 import ru.miveralta.assistant.api.model.IdeaPatch
 import ru.miveralta.assistant.api.model.Page
+import ru.miveralta.assistant.api.model.PrivacyOperation
+import ru.miveralta.assistant.api.model.PrivacyRequestCreate
+import ru.miveralta.assistant.api.model.PrivacyRequestStatus
 import ru.miveralta.assistant.api.model.PreparationItemPatch
 import ru.miveralta.assistant.api.model.ShoppingItemCreate
 import ru.miveralta.assistant.api.model.ShoppingItemPatch
@@ -596,6 +601,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val store = app.store
     private val api = app.api
     private val sessions = app.sessions
+    private val privacyStore = PrivacyRequestStore(application)
     internal val domainState = FamilyDomainState(viewModelScope, api, sessions)
     internal val captures = app.captures
     private val conversations = app.conversations
@@ -605,6 +611,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var inboxJob: Job? = null
     private var notificationJob: Job? = null
     private var recipeJob: Job? = null
+    private var privacyJob: Job? = null
     private var googleIntegrationJob: Job? = null
     private var googleOAuthRedemptionJob: Job? = null
     private var calendarEventsJob: Job? = null
@@ -619,6 +626,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal val notifications: StateFlow<NotificationUiState> = _notifications.asStateFlow()
     private val _recipes = MutableStateFlow(RecipeUiState())
     internal val recipes: StateFlow<RecipeUiState> = _recipes.asStateFlow()
+    private val _privacy = MutableStateFlow(
+        privacyState(sessions.session.value?.me?.device?.id),
+    )
+    internal val privacy: StateFlow<PrivacyUiState> = _privacy.asStateFlow()
     private val _movies = MutableStateFlow(MovieUiState())
     internal val movies: StateFlow<MovieUiState> = _movies.asStateFlow()
     private val _googleIntegration = MutableStateFlow(GoogleIntegrationUiState())
@@ -654,12 +665,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     inboxJob?.cancel()
                     notificationJob?.cancel()
                     recipeJob?.cancel()
+                    privacyJob?.cancel()
                     domainState.changeOwner(owner)
                     _conversation.value = ConversationUiState(owner = owner, loading = owner != null)
                     _search.value = SearchUiState()
                     _inbox.value = InboxUiState()
                     _notifications.value = NotificationUiState(owner = owner)
                     _recipes.value = RecipeUiState(owner = owner)
+                    _privacy.value = privacyState(owner)
                     _movies.value = MovieUiState(owner = owner)
                     googleIntegrationJob?.cancel()
                     calendarEventsJob?.cancel()
@@ -741,6 +754,302 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         return true
     }
+
+    internal fun refreshPrivacy(owner: UUID) {
+        if (session.value?.me?.device?.id != owner) return
+        if (_privacy.value.owner != owner) {
+            privacyJob?.cancel()
+            _privacy.value = privacyState(owner)
+        }
+        val current = _privacy.value
+        if (current.loading || current.busy || current.deletionConfirmed != null) return
+
+        _privacy.value = current.copy(loading = true, error = null)
+        privacyJob = viewModelScope.launch {
+            try {
+                val (usage, exportRequest, deletionRequest) = sessions.authorized(owner) { token ->
+                    val usage = api.privacyUsage(token)
+                    val exportId = current.exportRequest?.id ?: current.exportRequestId
+                    val deletionId = current.deletionRequest?.id ?: current.deletionRequestId
+                    val export = exportId?.let { api.privacyRequest(token, it) }
+                        ?: current.exportRequest
+                    val deletion = deletionId?.let { api.privacyRequest(token, it) }
+                        ?: current.deletionRequest
+                    Triple(usage, export, deletion)
+                }
+                if (_privacy.value.owner == owner) {
+                    _privacy.value = _privacy.value.copy(
+                        usage = usage,
+                        exportRequest = exportRequest,
+                        deletionRequest = deletionRequest,
+                        exportRequestId = exportRequest?.id ?: current.exportRequestId,
+                        deletionRequestId = deletionRequest?.id ?: current.deletionRequestId,
+                        loading = false,
+                        error = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_privacy.value.owner == owner) {
+                    _privacy.value = _privacy.value.copy(
+                        loading = false,
+                        error = privacyError(e),
+                    )
+                }
+            }
+        }
+    }
+
+    internal fun requestPrivacyExport(owner: UUID) =
+        createPrivacyRequest(owner, PrivacyOperation.EXPORT)
+
+    internal fun requestPrivacyDeletion(owner: UUID) =
+        createPrivacyRequest(owner, PrivacyOperation.DELETE)
+
+    private fun createPrivacyRequest(owner: UUID, operation: PrivacyOperation) {
+        if (session.value?.me?.device?.id != owner) return
+        val current = _privacy.value.takeIf { it.owner == owner } ?: return
+        if (current.loading || current.busy || current.deletionConfirmed != null) return
+        if (operation == PrivacyOperation.EXPORT &&
+            (current.exportRequest?.status == PrivacyRequestStatus.PENDING ||
+                current.exportRequest?.status == PrivacyRequestStatus.PROCESSING)
+        ) return
+        val deletionRetryable = current.deletionRequest?.status == PrivacyRequestStatus.EXPIRED ||
+            current.deletionRequest?.status == PrivacyRequestStatus.FAILED
+        if (operation == PrivacyOperation.DELETE && !deletionRetryable &&
+            (current.deletionRequest != null || current.deletionRequestId != null)
+        ) return
+        if (operation == PrivacyOperation.EXPORT &&
+            current.exportRequest == null && current.exportRequestId != null
+        ) return
+
+        val key = if (operation == PrivacyOperation.EXPORT) {
+            current.exportIdempotencyKey ?: UUID.randomUUID()
+        } else {
+            current.deletionIdempotencyKey ?: UUID.randomUUID()
+        }
+        val pending = current.copy(
+            busy = true,
+            error = null,
+            deletionRequest = if (operation == PrivacyOperation.DELETE && deletionRetryable) null
+                else current.deletionRequest,
+            deletionRequestId = if (operation == PrivacyOperation.DELETE && deletionRetryable) null
+                else current.deletionRequestId,
+            exportIdempotencyKey = if (operation == PrivacyOperation.EXPORT) key else current.exportIdempotencyKey,
+            deletionIdempotencyKey = if (operation == PrivacyOperation.DELETE) key else current.deletionIdempotencyKey,
+        )
+        _privacy.value = pending
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    privacyStore.save(owner, pending.savedPrivacyRequests())
+                }
+                val request = sessions.authorized(owner) {
+                    api.createPrivacyRequest(it, key, PrivacyRequestCreate(operation = operation))
+                }
+                if (_privacy.value.owner == owner) {
+                    val updated = _privacy.value.copy(
+                        exportRequest = if (operation == PrivacyOperation.EXPORT) {
+                            request
+                        } else {
+                            _privacy.value.exportRequest
+                        },
+                        deletionRequest = if (operation == PrivacyOperation.DELETE) {
+                            request
+                        } else {
+                            _privacy.value.deletionRequest
+                        },
+                        exportRequestId = if (operation == PrivacyOperation.EXPORT) {
+                            request.id
+                        } else {
+                            _privacy.value.exportRequestId
+                        },
+                        deletionRequestId = if (operation == PrivacyOperation.DELETE) {
+                            request.id
+                        } else {
+                            _privacy.value.deletionRequestId
+                        },
+                        exportIdempotencyKey = if (operation == PrivacyOperation.EXPORT) {
+                            null
+                        } else {
+                            _privacy.value.exportIdempotencyKey
+                        },
+                        deletionIdempotencyKey = if (operation == PrivacyOperation.DELETE) {
+                            null
+                        } else {
+                            _privacy.value.deletionIdempotencyKey
+                        },
+                        error = null,
+                    )
+                    withContext(Dispatchers.IO) {
+                        privacyStore.save(owner, updated.savedPrivacyRequests())
+                    }
+                    _privacy.value = updated.copy(busy = false)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_privacy.value.owner == owner) {
+                    _privacy.value = _privacy.value.copy(busy = false, error = privacyError(e))
+                }
+            }
+        }
+    }
+
+    internal fun confirmPrivacyDeletion(owner: UUID) {
+        if (session.value?.me?.device?.id != owner) return
+        val current = _privacy.value.takeIf { it.owner == owner } ?: return
+        val request = current.deletionRequest ?: return
+        val digest = request.actionDigest ?: return
+        val userId = session.value?.me?.user?.id ?: return
+        if (request.status != PrivacyRequestStatus.AWAITING_CONFIRMATION) return
+        if (current.busy || current.deletionConfirmed != null) return
+
+        _privacy.value = current.copy(busy = true, error = null)
+        viewModelScope.launch {
+            try {
+                val confirmed = sessions.authorized(owner) {
+                    api.confirmPrivacyDeletion(it, request.id, digest)
+                }
+                val receipt = confirmed.copy(actionDigest = null)
+                val persistenceError = try {
+                    withContext(Dispatchers.IO) {
+                        store.savePrivacyDeletionReceipt(
+                            PrivacyDeletionReceipt(userId = userId, response = receipt),
+                        )
+                    }
+                    null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    PrivacyError.DELETION_RECEIPT_SAVE
+                }
+                if (_privacy.value.owner == owner) {
+                    _privacy.value = _privacy.value.copy(
+                        deletionRequest = receipt,
+                        deletionConfirmed = receipt,
+                        busy = false,
+                        error = persistenceError,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_privacy.value.owner == owner) {
+                    _privacy.value = _privacy.value.copy(busy = false, error = privacyError(e))
+                }
+            }
+        }
+    }
+
+    internal fun retrySavePrivacyDeletionReceipt(owner: UUID) {
+        if (session.value?.me?.device?.id != owner) return
+        val current = _privacy.value.takeIf { it.owner == owner } ?: return
+        val response = current.deletionConfirmed ?: return
+        val userId = session.value?.me?.user?.id ?: return
+        if (current.busy || current.error != PrivacyError.DELETION_RECEIPT_SAVE) return
+
+        _privacy.value = current.copy(busy = true, error = null)
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    store.savePrivacyDeletionReceipt(
+                        PrivacyDeletionReceipt(userId = userId, response = response.copy(actionDigest = null)),
+                    )
+                }
+                if (_privacy.value.owner == owner) {
+                    _privacy.value = _privacy.value.copy(busy = false, error = null)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (_privacy.value.owner == owner) {
+                    _privacy.value = _privacy.value.copy(busy = false, error = PrivacyError.DELETION_RECEIPT_SAVE)
+                }
+            }
+        }
+    }
+
+    internal fun refreshPrivacyExport(owner: UUID) = refreshPrivacy(owner)
+
+    internal fun downloadPrivacyExport(owner: UUID, requestId: UUID, destination: Uri) {
+        if (session.value?.me?.device?.id != owner) return
+        val current = _privacy.value.takeIf { it.owner == owner } ?: return
+        if (current.busy || current.exportRequest?.id != requestId) return
+        if (current.exportRequest.status != PrivacyRequestStatus.COMPLETED) return
+
+        _privacy.value = current.copy(
+            busy = true,
+            exportDownloading = true,
+            exportSaved = false,
+            error = null,
+        )
+        viewModelScope.launch {
+            try {
+                val archive = sessions.authorized(owner) {
+                    api.downloadPrivacyExport(it, requestId)
+                }
+                withContext(Dispatchers.IO) {
+                    archive.use { body ->
+                        val output = app.contentResolver.openOutputStream(destination)
+                            ?: throw IOException("Could not open export destination")
+                        output.use { body.byteStream().copyTo(it) }
+                    }
+                }
+                if (_privacy.value.owner == owner) {
+                    _privacy.value = _privacy.value.copy(
+                        busy = false,
+                        exportDownloading = false,
+                        exportSaved = true,
+                        error = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_privacy.value.owner == owner) {
+                    _privacy.value = _privacy.value.copy(
+                        busy = false,
+                        exportDownloading = false,
+                        error = privacyError(e, exportDownload = true),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun privacyError(error: Exception, exportDownload: Boolean = false) = when {
+        error is SessionEndedException -> PrivacyError.SESSION_REQUIRED
+        error is ApiException && error.code == "rate_limited" -> PrivacyError.RATE_LIMITED
+        error is PrivacyRequestStoreException -> PrivacyError.LOCAL_STORAGE
+        exportDownload -> PrivacyError.EXPORT_DOWNLOAD
+        error is IOException -> PrivacyError.NETWORK
+        else -> PrivacyError.SERVER
+    }
+
+    private fun privacyState(owner: UUID?): PrivacyUiState {
+        val saved = owner?.let(privacyStore::load) ?: SavedPrivacyRequests()
+        val receipt = store.load().privacyDeletionReceipt
+        val currentUserId = sessions.session.value?.me?.user?.id
+        return PrivacyUiState(
+            owner = owner,
+            deletionConfirmed = receipt?.takeIf {
+                owner == null || it.userId == currentUserId
+            }?.response,
+            exportRequestId = saved.exportRequestId,
+            deletionRequestId = saved.deletionRequestId,
+            exportIdempotencyKey = saved.exportIdempotencyKey,
+            deletionIdempotencyKey = saved.deletionIdempotencyKey,
+        )
+    }
+
+    private fun PrivacyUiState.savedPrivacyRequests() = SavedPrivacyRequests(
+        exportRequestId = exportRequest?.id ?: exportRequestId,
+        deletionRequestId = deletionRequest?.id ?: deletionRequestId,
+        exportIdempotencyKey = exportIdempotencyKey,
+        deletionIdempotencyKey = deletionIdempotencyKey,
+    )
 
     internal fun refreshGoogleIntegration(owner: UUID) {
         if (session.value?.me?.device?.id != owner) return
@@ -1633,6 +1942,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun logout() {
         viewModelScope.launch { sessions.logout() }
+    }
+
+    internal fun acknowledgePrivacyDeletion() {
+        if (_privacy.value.deletionConfirmed == null) return
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { store.savePrivacyDeletionReceipt(null) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _privacy.value = _privacy.value.copy(error = PrivacyError.LOCAL_STORAGE)
+                return@launch
+            }
+            if (session.value == null) {
+                _privacy.value = PrivacyUiState()
+            } else {
+                sessions.logout()
+            }
+        }
     }
 
     private fun deviceInfo() = DeviceInfo(

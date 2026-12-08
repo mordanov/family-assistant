@@ -27,6 +27,10 @@ import ru.miveralta.assistant.api.model.IdeaCreate
 import ru.miveralta.assistant.api.model.MovieCategory
 import ru.miveralta.assistant.api.model.MovieConfirmationStatus
 import ru.miveralta.assistant.api.model.MovieSafeAddRequest
+import ru.miveralta.assistant.api.model.PartnerDataProvider
+import ru.miveralta.assistant.api.model.PrivacyOperation
+import ru.miveralta.assistant.api.model.PrivacyRequestCreate
+import ru.miveralta.assistant.api.model.PrivacyRequestStatus
 import ru.miveralta.assistant.api.model.TMDBType
 import ru.miveralta.assistant.api.model.PushDeviceRegistration
 import ru.miveralta.assistant.api.model.PreparationItemPatch
@@ -737,6 +741,86 @@ class RetrofitAuthApiTest {
         assertEquals("PATCH", requests[2].method)
         assertEquals("""{"status":"packed"}""", requests[2].body.readUtf8())
         assertEquals("/api/v1/tasks/$taskId", requests[3].path)
+        assertTrue(requests.all { it.getHeader("Authorization") == "Bearer access" })
+    }
+
+    @Test
+    fun privacyUsageExportAndDeletionUseAuthenticatedMemberEndpoints() = runBlocking {
+        val exportId = UUID.fromString("0193a1b2-0000-7000-8000-000000000080")
+        val deletionId = UUID.fromString("0193a1b2-0000-7000-8000-000000000081")
+        val exportKey = UUID.fromString("0193a1b2-0000-7000-8000-000000000082")
+        val deletionKey = UUID.fromString("0193a1b2-0000-7000-8000-000000000083")
+        val digest = "a".repeat(64)
+        server.enqueue(
+            MockResponse().setBody(
+                """{"user_bytes":7,"user_budget_bytes":100,"family_bytes":12,
+                   "family_budget_bytes":200}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(202).setBody(
+                """{"id":"$exportId","operation":"export","scope":"user","status":"pending",
+                   "action_digest":null,"failure_code":null,"partner_data_remaining":[],
+                   "created_at":"2026-12-08T10:00:00Z","completed_at":null}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"id":"$exportId","operation":"export","scope":"user","status":"completed",
+                   "action_digest":null,"failure_code":null,"partner_data_remaining":[],
+                   "created_at":"2026-12-08T10:00:00Z","completed_at":"2026-12-08T10:01:00Z"}""",
+            ),
+        )
+        server.enqueue(MockResponse().setHeader("Content-Type", "application/zip").setBody("archive"))
+        server.enqueue(
+            MockResponse().setResponseCode(202).setBody(
+                """{"id":"$deletionId","operation":"delete","scope":"user",
+                   "status":"awaiting_confirmation","action_digest":"$digest","failure_code":null,
+                   "partner_data_remaining":[],"created_at":"2026-12-08T10:02:00Z",
+                   "completed_at":null}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(202).setBody(
+                """{"id":"$deletionId","operation":"delete","scope":"user","status":"pending",
+                   "action_digest":"$digest","failure_code":null,"partner_data_remaining":["movies"],
+                   "created_at":"2026-12-08T10:02:00Z","completed_at":null}""",
+            ),
+        )
+
+        val usage = api.privacyUsage("access")
+        val export = api.createPrivacyRequest(
+            "access",
+            exportKey,
+            PrivacyRequestCreate(operation = PrivacyOperation.EXPORT),
+        )
+        val readyExport = api.privacyRequest("access", exportId)
+        val archive = api.downloadPrivacyExport("access", exportId).string()
+        val deletion = api.createPrivacyRequest(
+            "access",
+            deletionKey,
+            PrivacyRequestCreate(operation = PrivacyOperation.DELETE),
+        )
+        val confirmedDeletion = api.confirmPrivacyDeletion("access", deletionId, digest)
+
+        assertEquals(7L, usage.userBytes)
+        assertEquals(PrivacyRequestStatus.PENDING, export.status)
+        assertEquals(PrivacyRequestStatus.COMPLETED, readyExport.status)
+        assertEquals("archive", archive)
+        assertEquals(PrivacyRequestStatus.AWAITING_CONFIRMATION, deletion.status)
+        assertEquals(listOf(PartnerDataProvider.MOVIES), confirmedDeletion.partnerDataRemaining)
+
+        val requests = List(6) { server.takeRequest() }
+        assertEquals("/api/v1/privacy/usage", requests[0].path)
+        assertEquals("/api/v1/privacy/requests", requests[1].path)
+        assertEquals(exportKey.toString(), requests[1].getHeader("Idempotency-Key"))
+        assertTrue(requests[1].body.readUtf8().contains("\"operation\":\"export\""))
+        assertEquals("/api/v1/privacy/requests/$exportId", requests[2].path)
+        assertEquals("/api/v1/privacy/requests/$exportId/download", requests[3].path)
+        assertEquals("/api/v1/privacy/requests", requests[4].path)
+        assertEquals(deletionKey.toString(), requests[4].getHeader("Idempotency-Key"))
+        assertEquals("/api/v1/privacy/requests/$deletionId/confirm", requests[5].path)
+        assertTrue(requests[5].body.readUtf8().contains("\"action_digest\":\"$digest\""))
         assertTrue(requests.all { it.getHeader("Authorization") == "Bearer access" })
     }
 }
