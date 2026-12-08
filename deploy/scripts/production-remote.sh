@@ -20,7 +20,17 @@ rollback_schema_compatible=$3
   || fail "The configured web-folders Compose file was not found."
 
 cd "$web_folders_dir"
-compose=(docker compose --project-name web-folders -f docker-compose.yaml)
+umask 077
+override_file=$(mktemp "$web_folders_dir/.assistant-resource-override.XXXXXX")
+trap 'rm -f -- "$override_file"' EXIT
+cat > "$override_file" <<'YAML'
+services:
+  assistant-worker:
+    mem_limit: 256m
+  assistant-scheduler:
+    mem_limit: 256m
+YAML
+compose=(docker compose --project-name web-folders -f docker-compose.yaml -f "$override_file")
 unset ASSISTANT_IMAGE
 
 previous_image=$(
