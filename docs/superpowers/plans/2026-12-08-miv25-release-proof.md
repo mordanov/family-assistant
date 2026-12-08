@@ -85,7 +85,7 @@
 - [x] **Step 2:** Link the runbook from `deploy/README.md`; explicitly state that production backup health and online private APK distribution were not changed or claimed verified.
 - [x] **Step 3:** Run backend lint/format/mypy/pytest/Alembic parity, admin Web typecheck/tests/build, Android tests/debug/release build, and both deployment test modules.
 - [x] **Step 4:** Run `git diff --check`, inspect generated artifacts for accidental inclusion, and verify only this MIV-25 worktree is staged.
-- [ ] **Step 5:** Commit, push, and open one MIV-25 PR. Do not merge or deploy without the user's direction.
+- [x] **Step 5:** Commit, push, and open one MIV-25 PR. Do not merge or deploy without the user's direction.
 
 ## Execution checkpoints
 
@@ -94,4 +94,4 @@
 - **Task 3 — Done:** Added stubbed migration-failure rollback and non-compatible post-migration halt tests. **Verified:** `python3 deploy/tests/test_deployment_contract.py -q` reports 15 passing tests. **Remaining:** build and verify the release APK.
 - **Task 4 — Done with limits:** Built and certificate-checked signed v21, then installed v20 and upgraded to v21 on the existing TV AVD. **Verified:** `adb` reported `versionCode=21`; the test APK was removed. **Remaining:** phone AVD and phone-layout acceptance are blocked by host disk capacity; private online distribution is blocked by unavailable authorization.
 - **Task 5 — Done with limits:** Recorded exact main-run staging, local source-image latency/resource measurements, and provider status. **Verified:** run `48049577364` succeeded; local `/health/ready` and `/admin/` returned 200 and worker/scheduler were healthy. **Remaining:** no exact-digest local pull or sibling production-route probe was available.
-- **Task 6 — Finalization in progress:** Added the runbook, evidence report, README link, and data-flow context update; full repository checks passed. **Verified:** backend 376 tests, admin Web 22 tests, Android debug/release builds, deployment/backup suites, final `git diff --check`, APK ignore status, and zero remaining rehearsal Docker resources. A direct safety review also verified cleanup keeps the pinned local Docker endpoint and that Docker client processes receive only a minimal environment. **Remaining:** commit, push, and open one PR.
+- **Task 6 — Done:** Added the runbook, evidence report, README link, and data-flow context update; full repository checks passed. **Verified:** backend 376 tests, admin Web 22 tests, Android debug/release builds, deployment/backup suites, final `git diff --check`, APK ignore status, zero remaining rehearsal Docker resources, and clean pushed branch. A direct safety review also verified cleanup keeps the pinned local Docker endpoint and Docker client processes receive only a minimal environment. PR [#15](https://github.com/mordanov/family-assistant/pull/15) is open; no production change was made.
