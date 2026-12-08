@@ -101,3 +101,38 @@ _Avoid_: Cart
 A normalized, family-visible list entry with quantity, unit, optional category and authorized source capture; compatible duplicate additions do not change quantity, and purchased or removed items can be restored when no matching active item exists.
 _Avoid_: Product
 <!-- source: docs/miveralta_assistant_specification_v1.3.md:1370-1375; backend/app/domains/shopping/service.py:241-325,402-430 -->
+
+**Movie reference**:
+An Assistant pointer to a Movie Catalog-owned record by stable media ID and canonical authenticated URL; Assistant keeps only origin/action metadata, not a duplicate catalog record.
+_Avoid_: Assistant movie
+<!-- source: docs/superpowers/specs/2026-12-08-miveralta-miv20-24-design.md:36-52; docs/superpowers/specs/2026-12-07-miveralta-miv16-19-design.md:189-220 -->
+
+**Google connection**:
+A linked external Google identity owned by an Assistant User; it may expose multiple calendars, but discovery alone does not grant family sharing or write permission.
+_Avoid_: Assistant account
+<!-- source: docs/superpowers/specs/2026-12-08-miveralta-miv20-24-design.md:54-70; docs/miveralta_assistant_specification_v1.3.md:1656-1678 -->
+
+**Calendar**:
+A Google calendar available through a Google connection; family sharing and action permissions are explicit and distinct from calendar discovery.
+_Avoid_: Google account
+<!-- source: docs/superpowers/specs/2026-12-08-miveralta-miv20-24-design.md:54-88; docs/miveralta_assistant_specification_v1.3.md:1403-1415,1656-1680 -->
+
+**Calendar event reference**:
+An Assistant pointer to a Google-owned event scoped by its connection, calendar and event/recurrence scope; Assistant does not copy or own the provider event.
+_Avoid_: Local calendar event
+<!-- source: docs/superpowers/specs/2026-12-08-miveralta-miv20-24-design.md:73-90; docs/miveralta_assistant_specification_v1.3.md:1403-1415,1656-1680 -->
+
+**Data export**:
+An owner- or authorized-family-scoped archive of Assistant-owned records and authorized attachments; it excludes provider credentials and other Users' private data.
+_Avoid_: Backup
+<!-- source: docs/superpowers/specs/2026-12-08-miveralta-miv20-24-design.md:92-99; docs/miveralta_assistant_specification_v1.3.md:2008-2016 -->
+
+**Deletion request**:
+An explicit authorized request to remove Assistant-managed data and derived material; partner records are changed only through their owning service's authorization.
+_Avoid_: Disconnect
+<!-- source: docs/superpowers/specs/2026-12-08-miveralta-miv20-24-design.md:100-109; docs/miveralta_assistant_specification_v1.3.md:2008-2016 -->
+
+**Retention policy**:
+A stated cleanup rule for a category of Assistant-owned data; derived indexes and references follow the source record's lifecycle.
+_Avoid_: Expiry
+<!-- source: docs/superpowers/specs/2026-12-08-miveralta-miv20-24-design.md:111-124; docs/miveralta_assistant_specification_v1.3.md:2008-2016 -->
