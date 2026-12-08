@@ -4,6 +4,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response, status
+from sqlalchemy import select
 
 from app.api.v1.deps import (
     Admin,
@@ -34,6 +35,7 @@ from app.api.v1.schemas.assistant import IntegrationStatus
 from app.api.v1.schemas.common import ERROR_RESPONSES, Page
 from app.api.v1.schemas.member import DeviceInfo
 from app.api.v1.security import ADMIN_SESSION_COOKIE, Cursor, IdempotencyKey, Limit
+from app.domains.google.models import GoogleConnectionRow
 from app.domains.identity import admin_auth, enrollment, members, models
 from app.domains.privacy import service as privacy_service
 from app.domains.privacy.contracts import (
@@ -375,9 +377,49 @@ async def list_audit_events(
 
 
 @router.get("/integrations", tags=["admin-integrations"], response_model=list[IntegrationStatus])
-async def list_admin_integrations(principal: Admin) -> list[IntegrationStatus]:
-    # Providers are wired by MIV-17..22; until then each truthfully reports not_configured.
+async def list_admin_integrations(
+    principal: Admin, db: DbSession, settings: AppSettings
+) -> list[IntegrationStatus]:
+    connections = list(
+        (
+            await db.scalars(
+                select(GoogleConnectionRow).where(
+                    GoogleConnectionRow.family_id == principal.user.family_id
+                )
+            )
+        ).all()
+    )
+    if not settings.google_oauth_configured:
+        google_status = "not_configured"
+    elif any(row.status == "revocation_pending" for row in connections):
+        google_status = "error"
+    elif any(row.status == "connected" for row in connections):
+        google_status = "connected"
+    elif any(row.status == "needs_reauth" for row in connections):
+        google_status = "needs_reauth"
+    elif any(row.status == "error" for row in connections):
+        google_status = "error"
+    else:
+        google_status = "disconnected"
+
     return [
-        IntegrationStatus(provider=provider, scope="family", status="not_configured")
-        for provider in ("google", "movies", "kitchen")
+        IntegrationStatus(provider="google", scope="family", status=google_status),
+        IntegrationStatus(
+            provider="movies",
+            scope="family",
+            status=(
+                "connected"
+                if settings.tmdb_api_key and settings.movies_base_url and settings.movies_token
+                else "not_configured"
+            ),
+        ),
+        IntegrationStatus(
+            provider="kitchen",
+            scope="family",
+            status=(
+                "connected"
+                if settings.family_kitchen_base_url and settings.family_kitchen_token
+                else "not_configured"
+            ),
+        ),
     ]
