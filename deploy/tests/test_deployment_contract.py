@@ -290,6 +290,18 @@ class DeploymentContractTests(unittest.TestCase):
                 self.assertIn(setting, api_env)
                 self.assertNotIn(setting.split(":", 1)[0], worker_env)
 
+    def test_kitchen_credentials_are_scoped_to_the_api_service(self) -> None:
+        compose = self.read_contract_file("deploy/web-folders/compose.snippet.yaml")
+        api_env = compose.split("  assistant-api:", 1)[1].split("  assistant-worker:", 1)[0]
+        worker_env = compose.split("  assistant-worker:", 1)[1].split("  assistant-scheduler:", 1)[0]
+        for setting in (
+            "MIVERALTA_FAMILY_KITCHEN_BASE_URL: ${ASSISTANT_FAMILY_KITCHEN_BASE_URL:-}",
+            "MIVERALTA_FAMILY_KITCHEN_TOKEN: ${ASSISTANT_FAMILY_KITCHEN_TOKEN:-}",
+        ):
+            with self.subTest(setting=setting):
+                self.assertIn(setting, api_env)
+                self.assertNotIn(setting.split(":", 1)[0], worker_env)
+
 
 class ProductionRollbackRehearsalTests(unittest.TestCase):
     previous_image = "ghcr.io/acme/miveralta-assistant-backend@sha256:" + "a" * 64

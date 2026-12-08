@@ -26,6 +26,14 @@
 **Shape at each step:** JSON login request; `AdminMe` response; session cookie; enrollment and approval requests.\
 **Source:** `admin-web/src/api.ts:94-170`; `backend/app/api/v1/admin.py:102-180`.
 
+## Admin integration status
+
+**Source:** Assistant API provider configuration and family Google connection records.\
+**Sink:** The Admin Web integrations table.\
+**Transformations:** The API reports Movies and Kitchen as configured when their full setting sets are present; Google status is derived from OAuth configuration and family connection states. Only provider, family scope and status leave the API; credentials and account details are not returned. Compose passes optional partner credentials only to `assistant-api`.\
+**Shape at each step:** VPS `.env` → Compose environment → `Settings` plus family-scoped Google connection query → `GET /api/v1/admin/integrations` → `IntegrationStatus[]`.\
+**Source:** `deploy/web-folders/compose.snippet.yaml`; `backend/app/api/v1/admin.py`; `backend/app/api/v1/schemas/assistant.py:323-330`.
+
 ## Conversation and interaction resolution
 
 **Source:** Capture processing and member interaction-resolution request.\

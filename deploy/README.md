@@ -222,6 +222,10 @@ Leave all three unset to keep Google connections unavailable. The OAuth flow
 uses the native app callback `miveralta://google-oauth` only for a short-lived,
 single-use completion code; provider tokens remain server-side.
 
+The Admin Web integration status changes to `disconnected` when OAuth is
+configured but no family member has linked a Google account. It changes to
+`connected` when a family connection is active.
+
 ## Movie Catalog integration (MIV-20)
 
 The Movies workflow needs a TMDB API key and a service credential for the
@@ -237,6 +241,25 @@ Assistant appends `/api/integrations/miveralta/v1`.
 
 Leave them unset when the integrations are unavailable; the app reports the
 workflow as unavailable rather than claiming that a movie was added.
+
+## Family Kitchen integration
+
+Set both optional values in the VPS `.env`; Compose passes them only to
+`assistant-api`.
+
+| Variable | Value |
+| --- | --- |
+| `ASSISTANT_FAMILY_KITCHEN_BASE_URL` | HTTPS base URL for the Family Kitchen service. |
+| `ASSISTANT_FAMILY_KITCHEN_TOKEN` | Assistant service token issued by Family Kitchen. |
+
+Movies and Kitchen show as `connected` in Admin Web when their full
+configuration is present. This reports configuration, not a live health check
+of the partner service. After changing `.env`, recreate the API so it reads the
+new values:
+
+```bash
+docker compose up -d --no-deps --force-recreate assistant-api
+```
 
 ## Android release signing
 
