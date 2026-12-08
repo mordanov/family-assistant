@@ -41,10 +41,15 @@ Do not enroll against production for this test. The MIV-25 install/upgrade
 check used the existing Android TV AVD because the host lacked disk space for
 a phone AVD; this does not verify phone-layout journeys.
 
-Keep the signed APK local or transfer it only through an approved private
-channel. Do not upload it to this public repository, public workflow artifacts,
-or a public release. The Play Console connection was unavailable during this
-proof, so online private distribution remains unverified.
+A push to `main` builds a signed APK after CI succeeds. The workflow uses
+`github.run_number + 100` for both `VERSION_CODE` and the final component of
+`VERSION_NAME`, keeping it above the previously tested version code 21. It
+verifies the APK signature and retains the APK as a GitHub Actions artifact for
+90 days. The backend image build downloads that artifact and bundles it at
+`/admin/miveralta-assistant.apk`; the Admin Web login page shows a download link
+and QR code for that same-origin URL. Anyone who can reach the login page can
+download the APK without signing in. This is direct APK distribution, not a
+Google Play release.
 
 ## Synthetic backup/restore rehearsal
 

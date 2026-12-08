@@ -12,6 +12,9 @@ const en = {
   "login.submitting": "Signing in…",
   "login.invalid": "Invalid username or password.",
   "login.sessionExpired": "Your session has expired. Please sign in again.",
+  "login.androidDownload": "Download the Android app",
+  "login.androidHint": "Scan the code with your phone or use the link to download the APK.",
+  "login.androidQr": "Scan this QR code to download the Android app",
 
   "nav.enrollment": "Device Enrollment",
   "nav.members": "Members",
@@ -152,6 +155,9 @@ const ru: Dictionary = {
   "login.submitting": "Вход…",
   "login.invalid": "Неверное имя пользователя или пароль.",
   "login.sessionExpired": "Сессия истекла. Войдите снова.",
+  "login.androidDownload": "Скачать приложение для Android",
+  "login.androidHint": "Отсканируйте код телефоном или перейдите по ссылке, чтобы скачать APK.",
+  "login.androidQr": "Отсканируйте QR-код, чтобы скачать приложение для Android",
 
   "nav.enrollment": "Подключение устройств",
   "nav.members": "Участники",
