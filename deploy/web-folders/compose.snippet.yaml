@@ -77,7 +77,7 @@
       - assistant-attachments:/app/data/attachments:ro
     command: ["python", "-m", "scripts.capture_jobs", "worker"]
     depends_on: *assistant-migrated
-    mem_limit: 192m
+    mem_limit: 256m
     healthcheck: &assistant-job-health
       test: ["CMD", "python", "-m", "scripts.capture_jobs", "health"]
       interval: 10s
@@ -90,5 +90,5 @@
     environment: *assistant-env
     command: ["python", "-m", "scripts.capture_jobs", "scheduler"]
     depends_on: *assistant-migrated
-    mem_limit: 128m
+    mem_limit: 256m
     healthcheck: *assistant-job-health

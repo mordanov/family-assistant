@@ -1,46 +1,21 @@
+from __future__ import annotations
+
 import argparse
 import asyncio
 import json
 import logging
 import time
-from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import UUID
 
-import httpx
-from sqlalchemy import select
-
-from app.core.config import Settings, get_settings
-from app.core.logging import configure_logging
-from app.domains.capture.assistant import Assistant
-from app.domains.capture.processing import Processor, intake, process_once, schedule_once
-from app.domains.capture.service import reprocess
-from app.domains.google.client import GoogleClient
-from app.domains.identity.content_access import ContentAccess
-from app.domains.jobs.models import Job
-from app.domains.knowledge.embeddings import (
-    EmbeddingProvider,
-    schedule_index_once,
-)
-from app.domains.knowledge.embeddings import (
-    process_once as process_embedding_once,
-)
-from app.domains.notifications.delivery import (
-    FcmPushSender,
-    PushSender,
-    process_delivery_once,
-    schedule_due_reminders,
-)
-from app.domains.privacy.processing import (
-    GoogleCredentialRevoker,
-    process_retention_once,
-    schedule_retention_once,
-)
-from app.domains.privacy.processing import (
-    process_once as process_privacy_once,
-)
-from app.infrastructure.db import Database
-from app.infrastructure.openai_capture import OpenAICapture, OpenAIEmbedding
+if TYPE_CHECKING:
+    from app.core.config import Settings
+    from app.domains.capture.processing import Processor
+    from app.domains.knowledge.embeddings import EmbeddingProvider
+    from app.domains.notifications.delivery import PushSender
+    from app.domains.privacy.processing import GoogleCredentialRevoker
+    from app.infrastructure.db import Database
 
 logger = logging.getLogger("miveralta.jobs")
 HEARTBEAT = Path("/tmp/miveralta-capture-jobs.heartbeat")  # noqa: S108
@@ -49,21 +24,45 @@ HEARTBEAT = Path("/tmp/miveralta-capture-jobs.heartbeat")  # noqa: S108
 async def _loop(
     database: Database,
     mode: str,
-    processor: Processor = intake,
+    processor: Processor | None = None,
     embedding_provider: EmbeddingProvider | None = None,
     embedding_model: str | None = None,
     push_sender: PushSender | None = None,
     privacy_settings: Settings | None = None,
     privacy_google_provider: GoogleCredentialRevoker | None = None,
 ) -> None:
-    step = (
-        partial(process_once, processor=processor, timeout_seconds=45, lease_seconds=60)
-        if mode == "worker"
-        else schedule_once
-    )
+    if mode == "worker":
+        from app.domains.capture.processing import intake
+        from app.domains.capture.processing import process_once as process_capture_once
+        from app.domains.notifications.delivery import process_delivery_once
+        from app.domains.privacy.processing import process_once as process_privacy_once
+        from app.domains.privacy.processing import process_retention_once
+
+        if embedding_provider is not None and embedding_model is not None:
+            from app.domains.knowledge.embeddings import (
+                process_once as process_embedding_once,
+            )
+            from app.domains.knowledge.embeddings import (
+                schedule_index_once,
+            )
+    else:
+        from app.domains.capture.processing import schedule_once
+        from app.domains.notifications.delivery import schedule_due_reminders
+        from app.domains.privacy.processing import schedule_retention_once
+
     while True:
         try:
-            count = await step(database)
+            if mode == "worker":
+                count = int(
+                    await process_capture_once(
+                        database,
+                        processor if processor is not None else intake,
+                        timeout_seconds=45,
+                        lease_seconds=60,
+                    )
+                )
+            else:
+                count = await schedule_once(database)
             if mode == "scheduler":
                 async with database.sessionmaker.begin() as db:
                     count += await schedule_due_reminders(db)
@@ -96,6 +95,14 @@ async def _loop(
 
 
 async def _worker(database: Database, settings: Settings) -> None:
+    import httpx
+
+    from app.domains.capture.assistant import Assistant
+    from app.domains.capture.processing import intake
+    from app.domains.google.client import GoogleClient
+    from app.domains.notifications.delivery import FcmPushSender
+    from app.infrastructure.openai_capture import OpenAICapture, OpenAIEmbedding
+
     google_http = httpx.AsyncClient(timeout=10, trust_env=False)
     google_secret = (
         settings.google_oauth_client_secret.get_secret_value()
@@ -177,6 +184,10 @@ async def _worker(database: Database, settings: Settings) -> None:
 
 
 async def _run(args: argparse.Namespace) -> None:
+    from app.core.config import get_settings
+    from app.core.logging import configure_logging
+    from app.infrastructure.db import Database
+
     settings = get_settings()
     configure_logging(settings.log_level)
     database = Database(settings.database_url)
@@ -189,6 +200,10 @@ async def _run(args: argparse.Namespace) -> None:
             return
         async with database.sessionmaker() as db:
             if args.mode == "dead":
+                from sqlalchemy import select
+
+                from app.domains.jobs.models import Job
+
                 rows = await db.execute(
                     select(Job.id, Job.job_type, Job.attempts, Job.last_error, Job.completed_at)
                     .where(Job.status == "failed")
@@ -197,6 +212,9 @@ async def _run(args: argparse.Namespace) -> None:
                 )
                 print(json.dumps([dict(row._mapping) for row in rows], default=str))
             else:
+                from app.domains.capture.service import reprocess
+                from app.domains.identity.content_access import ContentAccess
+
                 await reprocess(
                     db,
                     ContentAccess(args.family_id, args.member_id),

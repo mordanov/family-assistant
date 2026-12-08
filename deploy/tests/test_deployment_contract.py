@@ -383,6 +383,13 @@ class DeploymentContractTests(unittest.TestCase):
                 self.assertIn(setting, api_env)
                 self.assertNotIn(setting.split(":", 1)[0], worker_env)
 
+    def test_worker_and_scheduler_have_memory_headroom(self) -> None:
+        compose = self.read_contract_file("deploy/web-folders/compose.snippet.yaml")
+        worker = compose.split("  assistant-worker:", 1)[1].split("  assistant-scheduler:", 1)[0]
+        scheduler = compose.split("  assistant-scheduler:", 1)[1]
+        self.assertIn("mem_limit: 256m", worker)
+        self.assertIn("mem_limit: 256m", scheduler)
+
 
 class ProductionRollbackRehearsalTests(unittest.TestCase):
     previous_image = "ghcr.io/acme/miveralta-assistant-backend@sha256:" + "a" * 64
@@ -397,6 +404,9 @@ class ProductionRollbackRehearsalTests(unittest.TestCase):
         self.web_folders = self.root / "web-folders"
         self.web_folders.mkdir()
         (self.web_folders / "docker-compose.yaml").write_text("services: {}\n")
+        (self.web_folders / ".env").write_text(
+            f"ASSISTANT_IMAGE={self.previous_image}\nASSISTANT_SECRET_KEY=preserve-me\n"
+        )
         self.log_file = self.root / "commands.log"
         self._write_executable(
             "docker",
@@ -510,6 +520,10 @@ exit 0
             ),
             log,
         )
+        self.assertIn(
+            f"ASSISTANT_IMAGE={self.previous_image}\n",
+            (self.web_folders / ".env").read_text(),
+        )
 
     def test_post_migration_health_failure_halts_without_compatible_rollback(self) -> None:
         result, log = self._run(
@@ -522,6 +536,10 @@ exit 0
         self.assertIn("operator recovery is required", result.stderr)
         self.assertIn("stop assistant-api assistant-worker assistant-scheduler", log)
         self.assertNotIn(self.previous_image, log)
+        self.assertIn(
+            f"ASSISTANT_IMAGE={self.previous_image}\n",
+            (self.web_folders / ".env").read_text(),
+        )
 
     def test_migration_cannot_consume_the_remote_script_stdin(self) -> None:
         result, log = self._run(
@@ -535,6 +553,19 @@ exit 0
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Production deployment verified", result.stdout)
         self.assertIn(" up -d --no-deps --force-recreate assistant-api", log)
+
+    def test_successful_promotion_persists_candidate_image_without_changing_other_env(self) -> None:
+        result, _ = self._run(
+            fail_migration=False,
+            fail_http=False,
+            rollback_compatible=True,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        env_content = (self.web_folders / ".env").read_text()
+        self.assertIn(f"ASSISTANT_IMAGE={self.candidate_image}\n", env_content)
+        self.assertIn("ASSISTANT_SECRET_KEY=preserve-me\n", env_content)
+        self.assertNotIn(self.previous_image, env_content)
 
 
 if __name__ == "__main__":
