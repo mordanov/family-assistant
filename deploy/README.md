@@ -59,6 +59,11 @@ shared services, rewrite `.env`, or remove volumes.
 Staging uses no live provider credentials. This workflow does not deploy during
 pull-request checks and does not rebuild or distribute Android APKs.
 
+MIV-25 release, synthetic backup/restore, and rollback evidence is recorded in
+the [release-proof runbook](runbooks/miv25-release-proof.md). Production backup
+health and online private APK distribution are not claimed verified by the
+local-only rehearsals.
+
 ## VPS preflight (MIV-01, read-only)
 
 | Check | Finding | Decision |
