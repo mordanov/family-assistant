@@ -41,8 +41,8 @@ Do not enroll against production for this test. The MIV-25 install/upgrade
 check used the existing Android TV AVD because the host lacked disk space for
 a phone AVD; this does not verify phone-layout journeys.
 
-A push to `main` builds a signed APK after CI succeeds. The workflow uses
-`github.run_number + 100` for both `VERSION_CODE` and the final component of
+A push to `main` builds a signed APK after CI succeeds. Its Bash build step adds
+100 to `GITHUB_RUN_NUMBER` for both `VERSION_CODE` and the final component of
 `VERSION_NAME`, keeping it above the previously tested version code 21. It
 verifies the APK signature and retains the APK as a GitHub Actions artifact for
 90 days. The backend image build downloads that artifact and bundles it at

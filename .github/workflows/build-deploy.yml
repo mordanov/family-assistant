@@ -61,10 +61,11 @@ jobs:
         env:
           ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/assistant-release.p12
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          VERSION_CODE: ${{ github.run_number + 100 }}
-          VERSION_NAME: 0.1.${{ github.run_number + 100 }}
         run: |
           set -euo pipefail
+          version_code=$((GITHUB_RUN_NUMBER + 100))
+          export VERSION_CODE="$version_code"
+          export VERSION_NAME="0.1.$version_code"
           gradle -p android :app:assembleRelease
           apk="android/app/build/outputs/apk/release/app-release.apk"
           test -s "$apk"
