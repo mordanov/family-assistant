@@ -412,6 +412,26 @@ class ProductionRollbackRehearsalTests(unittest.TestCase):
             "docker",
             f"""#!/usr/bin/env bash
 set -eu
+if [[ "$1" == "compose" &&
+      "${{MIV25_REQUIRE_MEMORY_OVERRIDE:-0}}" == "1" &&
+      "$*" == *" config --format json"* ]]; then
+  args=("$@")
+  compose_files=()
+  for ((index = 0; index < ${{#args[@]}} - 1; index++)); do
+    if [[ "${{args[$index]}}" == "-f" ]]; then
+      compose_files+=("${{args[$((index + 1))]}}")
+    fi
+  done
+  if [[ "${{#compose_files[@]}}" -ne 2 ]]; then
+    printf 'MISSING_RESOURCE_OVERRIDE\\n' >> "$MIV25_LOG"
+    exit 29
+  fi
+  if [[ "$(grep -c '^    mem_limit: 256m$' "${{compose_files[1]}}")" -ne 2 ]]; then
+    printf 'INVALID_RESOURCE_OVERRIDE\\n' >> "$MIV25_LOG"
+    exit 29
+  fi
+  cat "${{compose_files[1]}}" >> "$MIV25_LOG"
+fi
 if [[ "$1" == "compose" && "$*" == *" config --format json"* ]]; then
   cat <<'JSON'
 {{"services":{{
@@ -467,6 +487,7 @@ exit 0
         rollback_compatible: bool,
         stream_script: bool = False,
         consume_migration_stdin: bool = False,
+        require_memory_override: bool = False,
     ) -> tuple[subprocess.CompletedProcess[str], str]:
         env = os.environ.copy()
         env.update(
@@ -477,6 +498,9 @@ exit 0
                 "MIV25_FAIL_HTTP": "1" if fail_http else "0",
                 "MIV25_CONSUME_MIGRATION_STDIN": (
                     "1" if consume_migration_stdin else "0"
+                ),
+                "MIV25_REQUIRE_MEMORY_OVERRIDE": (
+                    "1" if require_memory_override else "0"
                 ),
             }
         )
@@ -566,6 +590,24 @@ exit 0
         self.assertIn(f"ASSISTANT_IMAGE={self.candidate_image}\n", env_content)
         self.assertIn("ASSISTANT_SECRET_KEY=preserve-me\n", env_content)
         self.assertNotIn(self.previous_image, env_content)
+
+    def test_promotion_applies_256m_to_worker_and_scheduler(self) -> None:
+        result, log = self._run(
+            fail_migration=False,
+            fail_http=False,
+            rollback_compatible=True,
+            require_memory_override=True,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(log.count("mem_limit: 256m"), 2, log)
+        compose_calls = [line for line in log.splitlines() if line.startswith("ARGS=")]
+        self.assertTrue(compose_calls)
+        self.assertTrue(
+            all("-f docker-compose.yaml -f " in line for line in compose_calls),
+            compose_calls,
+        )
+        self.assertFalse(list(self.web_folders.glob(".assistant-resource-override.*")))
 
 
 if __name__ == "__main__":
