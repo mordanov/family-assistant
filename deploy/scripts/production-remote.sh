@@ -85,6 +85,50 @@ verify_rollout() {
     wait_for_health assistant-scheduler
 }
 
+persist_image_reference() {
+  python3 - "$web_folders_dir/.env" "$image_reference" <<'PY'
+import os
+import re
+import stat
+import sys
+import tempfile
+from pathlib import Path
+
+env_file = Path(sys.argv[1])
+image_reference = sys.argv[2]
+if not env_file.is_file():
+    raise SystemExit("The web-folders .env file was not found.")
+
+with env_file.open("r", encoding="utf-8", newline="") as source:
+    lines = source.readlines()
+
+matches = [
+    index
+    for index, line in enumerate(lines)
+    if re.match(r"^\s*ASSISTANT_IMAGE\s*=", line)
+]
+if len(matches) != 1:
+    raise SystemExit("Expected exactly one ASSISTANT_IMAGE setting in web-folders .env.")
+
+index = matches[0]
+line_ending = "\r\n" if lines[index].endswith("\r\n") else "\n" if lines[index].endswith("\n") else ""
+key = lines[index].split("=", maxsplit=1)[0]
+lines[index] = f"{key}={image_reference}{line_ending}"
+mode = stat.S_IMODE(env_file.stat().st_mode)
+descriptor, temporary_name = tempfile.mkstemp(prefix=".assistant-env-", dir=env_file.parent)
+try:
+    with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as temporary:
+        temporary.writelines(lines)
+        temporary.flush()
+        os.fsync(temporary.fileno())
+    os.chmod(temporary_name, mode)
+    os.replace(temporary_name, env_file)
+finally:
+    if os.path.exists(temporary_name):
+        os.unlink(temporary_name)
+PY
+}
+
 restore_previous_image() {
   local cause=$1
   local schema_changed=$2
@@ -134,6 +178,10 @@ if ! "${compose[@]}" up -d --no-deps --force-recreate assistant-worker assistant
 fi
 if ! verify_rollout; then
   restore_previous_image "post-rollout health failure" true
+  exit 1
+fi
+if ! persist_image_reference; then
+  restore_previous_image "could not persist promoted image reference" true
   exit 1
 fi
 
