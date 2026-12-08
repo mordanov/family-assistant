@@ -113,7 +113,7 @@ if ! "${compose[@]}" stop assistant-api assistant-worker assistant-scheduler; th
   exit 1
 fi
 
-if ! "${compose[@]}" run --rm --no-deps assistant-migrate; then
+if ! "${compose[@]}" run --rm --no-deps assistant-migrate </dev/null; then
   restore_previous_image "migration failure" true
   exit 1
 fi

@@ -415,9 +415,13 @@ JSON
 fi
 if [[ "$1" == "compose" ]]; then
   printf 'ARGS=%s IMAGE=%s\\n' "$*" "${{ASSISTANT_IMAGE:-unset}}" >> "$MIV25_LOG"
-  if [[ "$*" == *" run --rm --no-deps assistant-migrate"* &&
-        "${{MIV25_FAIL_MIGRATION:-0}}" == "1" ]]; then
-    exit 23
+  if [[ "$*" == *" run --rm --no-deps assistant-migrate"* ]]; then
+    if [[ "${{MIV25_CONSUME_MIGRATION_STDIN:-0}}" == "1" ]]; then
+      cat >/dev/null
+    fi
+    if [[ "${{MIV25_FAIL_MIGRATION:-0}}" == "1" ]]; then
+      exit 23
+    fi
   fi
   if [[ "$*" == *" ps -q "* ]]; then
     printf '%s\\n' "stub-container"
@@ -451,6 +455,8 @@ exit 0
         fail_migration: bool,
         fail_http: bool,
         rollback_compatible: bool,
+        stream_script: bool = False,
+        consume_migration_stdin: bool = False,
     ) -> tuple[subprocess.CompletedProcess[str], str]:
         env = os.environ.copy()
         env.update(
@@ -459,12 +465,20 @@ exit 0
                 "MIV25_LOG": str(self.log_file),
                 "MIV25_FAIL_MIGRATION": "1" if fail_migration else "0",
                 "MIV25_FAIL_HTTP": "1" if fail_http else "0",
+                "MIV25_CONSUME_MIGRATION_STDIN": (
+                    "1" if consume_migration_stdin else "0"
+                ),
             }
         )
+        script = ROOT / "deploy/scripts/production-remote.sh"
+        command = (
+            ["bash", "-s", "--"]
+            if stream_script
+            else ["bash", str(script)]
+        )
         result = subprocess.run(
-            [
-                "bash",
-                str(ROOT / "deploy/scripts/production-remote.sh"),
+            command
+            + [
                 str(self.web_folders),
                 self.candidate_image,
                 "true" if rollback_compatible else "false",
@@ -475,6 +489,7 @@ exit 0
             text=True,
             check=False,
             timeout=30,
+            input=script.read_text() if stream_script else None,
         )
         return result, self.log_file.read_text()
 
@@ -507,6 +522,19 @@ exit 0
         self.assertIn("operator recovery is required", result.stderr)
         self.assertIn("stop assistant-api assistant-worker assistant-scheduler", log)
         self.assertNotIn(self.previous_image, log)
+
+    def test_migration_cannot_consume_the_remote_script_stdin(self) -> None:
+        result, log = self._run(
+            fail_migration=False,
+            fail_http=False,
+            rollback_compatible=True,
+            stream_script=True,
+            consume_migration_stdin=True,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Production deployment verified", result.stdout)
+        self.assertIn(" up -d --no-deps --force-recreate assistant-api", log)
 
 
 if __name__ == "__main__":
