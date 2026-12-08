@@ -257,6 +257,38 @@ legend {
   font-weight: 500;
 }
 
+.login-download {
+  max-width: 380px;
+  margin: 1.5rem auto 0;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  text-align: center;
+}
+
+.login-download-link {
+  display: inline-block;
+  margin-bottom: 0.75rem;
+}
+
+.login-download p {
+  margin: 0 0 0.75rem;
+  color: var(--muted);
+}
+
+.login-download-qr {
+  width: 160px;
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+.login-download-qr svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
 /* Shell */
 .shell {
   display: flex;

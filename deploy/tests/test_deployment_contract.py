@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -33,12 +34,32 @@ class DeploymentContractTests(unittest.TestCase):
         workflow = WORKFLOW.read_text()
         self.assertRegex(workflow, r"push:\s*\n\s+branches:\s*\[main\]")
         self.assertIn("pull_request:", workflow)
-        self.assertRegex(workflow, r"publish-backend:[\s\S]*?needs:\s*tests")
+        self.assertRegex(
+            workflow,
+            r"publish-backend:[\s\S]*?needs:\s*\[tests, android-release\]",
+        )
         self.assertRegex(workflow, r"github\.ref == 'refs/heads/main'")
 
     def test_backend_ci_checks_migration_parity(self) -> None:
         workflow = self.read_contract_file(".github/workflows/tests.yml")
         self.assertIn("poetry run alembic check", workflow)
+
+    def test_main_builds_signed_android_artifact_before_bundling_it(self) -> None:
+        workflow = WORKFLOW.read_text()
+        self.assertRegex(
+            workflow,
+            r"android-release:[\s\S]*?if: github\.event_name == 'push' "
+            r"&& github\.ref == 'refs/heads/main'",
+        )
+        self.assertIn("needs: [tests, android-release]", workflow)
+        self.assertIn("ANDROID_KEYSTORE_B64", workflow)
+        self.assertIn("VERSION_CODE: ${{ github.run_number + 100 }}", workflow)
+        self.assertIn("name: miveralta-release-apk-${{ github.run_id }}", workflow)
+        self.assertIn("admin-web/public/miveralta-assistant.apk", workflow)
+        self.assertIn("VITE_ANDROID_APP_DOWNLOAD_PATH=/admin/miveralta-assistant.apk", workflow)
+
+        dockerfile = self.read_contract_file("backend/Dockerfile")
+        self.assertIn("ARG VITE_ANDROID_APP_DOWNLOAD_PATH", dockerfile)
 
     def test_staging_uses_the_published_digest_and_cleans_only_its_project(self) -> None:
         staging = self.read_contract_file("deploy/scripts/staging.py")
@@ -128,6 +149,11 @@ class DeploymentContractTests(unittest.TestCase):
             patch.object(staging.subprocess, "run", side_effect=run),
             patch.object(staging, "wait_for_compose_health", return_value=True),
             patch.object(staging, "wait_for_http", return_value=True),
+            patch.object(
+                staging.urllib.request,
+                "urlopen",
+                return_value=io.BytesIO(self._make_apk_archive()),
+            ) as download_apk,
             patch.object(staging.sys, "argv", ["staging.py", IMAGE_REFERENCE]),
             patch.dict(
                 staging.os.environ,
@@ -143,6 +169,10 @@ class DeploymentContractTests(unittest.TestCase):
         ):
             self.assertEqual(staging.main(), 0)
 
+        download_apk.assert_called_once_with(
+            "http://127.0.0.1:49152/admin/miveralta-assistant.apk",
+            timeout=10,
+        )
         project_names = [
             command[command.index("--project-name") + 1]
             for command in commands
@@ -160,6 +190,54 @@ class DeploymentContractTests(unittest.TestCase):
                 for environment in compose_environments
             )
         )
+
+    @staticmethod
+    def _make_apk_archive(include_manifest: bool = True) -> bytes:
+        apk = io.BytesIO()
+        with zipfile.ZipFile(apk, "w") as archive:
+            if include_manifest:
+                archive.writestr("AndroidManifest.xml", b"manifest")
+            else:
+                archive.writestr("classes.dex", b"dex")
+        return apk.getvalue()
+
+    def test_local_staging_rejects_invalid_android_downloads(self) -> None:
+        def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            if command == ["docker", "compose", "version"]:
+                return subprocess.CompletedProcess(command, 1, stdout="", stderr="")
+            if command[:3] == ["docker", "context", "inspect"]:
+                return subprocess.CompletedProcess(
+                    command, 0, stdout="unix:///tmp/local-docker.sock\n", stderr=""
+                )
+            stdout = "127.0.0.1:49152\n" if command[-3] == "port" else ""
+            return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
+
+        def which(command: str) -> str | None:
+            return {
+                "docker": "/usr/local/bin/docker",
+                "docker-compose": "/usr/local/bin/docker-compose",
+            }.get(command)
+
+        with (
+            patch.object(staging.shutil, "which", side_effect=which),
+            patch.object(staging.subprocess, "run", side_effect=run),
+            patch.object(staging, "wait_for_compose_health", return_value=True),
+            patch.object(staging, "wait_for_http", return_value=True),
+            patch.object(
+                staging.urllib.request,
+                "urlopen",
+                side_effect=[
+                    io.BytesIO(b"not an APK"),
+                    io.BytesIO(self._make_apk_archive(include_manifest=False)),
+                ],
+            ),
+            patch.object(staging.sys, "argv", ["staging.py", IMAGE_REFERENCE]),
+            patch.dict(staging.os.environ, {"DOCKER_HOST": "", "DOCKER_CONTEXT": ""}),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(staging.main(), 1)
+            self.assertEqual(staging.main(), 1)
 
     def test_local_staging_rejects_a_remote_docker_endpoint_before_compose(self) -> None:
         commands: list[list[str]] = []

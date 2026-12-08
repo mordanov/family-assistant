@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import re
 import secrets
@@ -12,6 +13,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 
@@ -170,6 +172,25 @@ def wait_for_compose_health(
     return False
 
 
+def verify_android_download(base_url: str) -> None:
+    url = f"{base_url}/admin/miveralta-assistant.apk"
+    try:
+        # Compose binds this staging API port to the local loopback interface.
+        with urllib.request.urlopen(url, timeout=10) as response:  # noqa: S310
+            apk = response.read()
+    except (OSError, urllib.error.URLError) as error:
+        raise RuntimeError(f"Staging Android APK download failed: {error}") from error
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(apk)) as archive:
+            if "AndroidManifest.xml" not in archive.namelist():
+                raise RuntimeError("Staging Android APK is missing AndroidManifest.xml.")
+            if not archive.read("AndroidManifest.xml"):
+                raise RuntimeError("Staging Android APK has an empty AndroidManifest.xml.")
+    except zipfile.BadZipFile as error:
+        raise RuntimeError("Staging Android APK is not a valid ZIP archive.") from error
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         return fail("Usage: staging.py ghcr.io/<owner>/miveralta-assistant-backend@sha256:<digest>")
@@ -235,6 +256,7 @@ def main() -> int:
             raise RuntimeError("Staging API readiness check failed.")
         if not wait_for_http(f"{base_url}/admin/"):
             raise RuntimeError("Staging admin page check failed.")
+        verify_android_download(base_url)
 
         for service in ("worker", "scheduler"):
             if not wait_for_compose_health(compose, env, service):

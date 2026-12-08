@@ -4,6 +4,8 @@ WORKDIR /web
 COPY admin-web/package.json admin-web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY admin-web ./
+ARG VITE_ANDROID_APP_DOWNLOAD_PATH
+ENV VITE_ANDROID_APP_DOWNLOAD_PATH=${VITE_ANDROID_APP_DOWNLOAD_PATH}
 RUN npm run build
 
 FROM python:3.13-slim AS build

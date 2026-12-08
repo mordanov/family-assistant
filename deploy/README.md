@@ -268,4 +268,7 @@ docker compose up -d --no-deps --force-recreate assistant-api
   **Back both up offline** — losing them makes app updates impossible.
 - Certificate SHA-256: `77:C2:01:2C:85:44:95:E4:87:A6:7B:B6:B4:6B:30:A9:D9:DC:52:64:7D:1E:2C:9B:CA:78:A8:6C:F9:9D:BF:26`
 - GitHub secrets: `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`.
-- APK signing/building is separate from the MIV-24 deployment workflow.
+- A successful `main` push builds a signed APK artifact, then bundles it into the
+  backend image. The login page links to the unauthenticated download at
+  `/admin/miveralta-assistant.apk` and displays a QR code for the same URL.
+  Production promotion remains manual.

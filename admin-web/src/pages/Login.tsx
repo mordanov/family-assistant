@@ -1,10 +1,15 @@
 import { useState, type FormEvent } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import { api, ApiError, type AdminMe } from "../api";
 import { ErrorBanner } from "../components/ui";
 import { LanguageSwitcher, useI18n } from "../i18n";
 
 export function Login({ onLoggedIn, sessionExpired }: { onLoggedIn: (me: AdminMe) => void; sessionExpired: boolean }) {
   const { t } = useI18n();
+  const androidAppDownloadPath = import.meta.env.VITE_ANDROID_APP_DOWNLOAD_PATH;
+  const androidAppDownloadUrl = androidAppDownloadPath
+    ? new URL(androidAppDownloadPath, window.location.origin).href
+    : null;
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -67,6 +72,21 @@ export function Login({ onLoggedIn, sessionExpired }: { onLoggedIn: (me: AdminMe
           {busy ? t("login.submitting") : t("login.submit")}
         </button>
       </form>
+      {androidAppDownloadUrl && (
+        <section className="login-download">
+          <a className="login-download-link" href={androidAppDownloadUrl} download>
+            {t("login.androidDownload")}
+          </a>
+          <p>{t("login.androidHint")}</p>
+          <div
+            className="login-download-qr"
+            role="img"
+            aria-label={t("login.androidQr")}
+          >
+            <QRCodeSVG value={androidAppDownloadUrl} size={160} aria-hidden="true" />
+          </div>
+        </section>
+      )}
     </div>
   );
 }

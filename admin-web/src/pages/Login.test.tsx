@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { I18nProvider } from "../i18n";
 import { apiError, ME, mockFetch } from "../test/fetchMock";
@@ -21,6 +21,44 @@ async function submitLogin() {
 
 describe("Login", () => {
   beforeEach(() => localStorage.setItem("miveralta-admin-lang", "en"));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("shows a download link and accessible QR code when an Android APK is configured", async () => {
+    vi.stubEnv("VITE_ANDROID_APP_DOWNLOAD_PATH", "/admin/miveralta-assistant.apk");
+    mockFetch({ "GET /api/v1/admin/auth/me": apiError(401, "unauthorized") });
+    renderApp();
+
+    expect(await screen.findByRole("link", { name: "Download the Android app" })).toHaveAttribute(
+      "href",
+      new URL("/admin/miveralta-assistant.apk", window.location.origin).href,
+    );
+    expect(
+      screen.getByRole("img", { name: "Scan this QR code to download the Android app" }),
+    ).toBeInTheDocument();
+  });
+
+  it("does not show an Android download link when no APK is configured", async () => {
+    vi.stubEnv("VITE_ANDROID_APP_DOWNLOAD_PATH", "");
+    mockFetch({ "GET /api/v1/admin/auth/me": apiError(401, "unauthorized") });
+    renderApp();
+
+    await screen.findByRole("button", { name: "Sign in" });
+    expect(screen.queryByRole("link", { name: "Download the Android app" })).not.toBeInTheDocument();
+  });
+
+  it("translates the Android download controls when switching to Russian", async () => {
+    vi.stubEnv("VITE_ANDROID_APP_DOWNLOAD_PATH", "/admin/miveralta-assistant.apk");
+    mockFetch({ "GET /api/v1/admin/auth/me": apiError(401, "unauthorized") });
+    renderApp();
+
+    await screen.findByRole("link", { name: "Download the Android app" });
+    await userEvent.click(screen.getByRole("button", { name: "RU" }));
+
+    expect(await screen.findByRole("link", { name: "Скачать приложение для Android" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("img", { name: "Отсканируйте QR-код, чтобы скачать приложение для Android" }),
+    ).toBeInTheDocument();
+  });
 
   it("shows invalid credentials on 401 and stays on the login screen", async () => {
     mockFetch({
