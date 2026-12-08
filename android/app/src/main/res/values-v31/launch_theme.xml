@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Assistant.Starting" parent="Theme.Assistant">
+        <item name="android:windowSplashScreenBackground">@color/assistant_splash_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/assistant_dog</item>
+    </style>
+</resources>

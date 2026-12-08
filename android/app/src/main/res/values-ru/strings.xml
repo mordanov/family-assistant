@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="app_name">Семейный ассистент</string>
+    <string name="android_update_title">Доступно обновление</string>
+    <string name="android_update_body">Готова версия %1$s. Скачайте APK и откройте файл, чтобы обновить приложение.</string>
+    <string name="android_update_download">Скачать APK</string>
+    <string name="android_update_later">Позже</string>
+    <string name="android_update_download_failed">Не удалось открыть ссылку. Попробуйте ещё раз или скачайте APK со страницы входа.</string>
     <string name="enroll_welcome_title">Добро пожаловать</string>
     <string name="enroll_welcome_body">Чтобы подключить этот телефон к семейному ассистенту, введите своё имя. Администратор подтвердит подключение.</string>
     <string name="enroll_name_label">Ваше имя</string>

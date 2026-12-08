@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="assistant_splash_background">#CDEBE2</color>
+    <style name="Theme.Assistant" parent="android:style/Theme.Material.Light.NoActionBar" />
+    <style name="Theme.Assistant.Starting" parent="Theme.Assistant">
+        <item name="android:windowBackground">@drawable/assistant_launch</item>
+    </style>
+</resources>

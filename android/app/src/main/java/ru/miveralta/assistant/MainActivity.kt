@@ -6,28 +6,39 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import ru.miveralta.assistant.ui.EnrollmentScreen
-import ru.miveralta.assistant.ui.HomeScreen
-import ru.miveralta.assistant.ui.PrivacyDeletionCompletionScreen
+import kotlinx.coroutines.withContext
 import ru.miveralta.assistant.notifications.SessionPushRegistrationAction
 import ru.miveralta.assistant.notifications.pushRegistration
 import ru.miveralta.assistant.notifications.sessionPushRegistrationAction
+import ru.miveralta.assistant.ui.EnrollmentScreen
+import ru.miveralta.assistant.ui.HomeScreen
+import ru.miveralta.assistant.ui.PrivacyDeletionCompletionScreen
 
 class MainActivity : ComponentActivity() {
     private val viewModel: AppViewModel by viewModels()
@@ -36,6 +47,7 @@ class MainActivity : ComponentActivity() {
     ) { granted -> registerPushDevice(granted) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.Theme_Assistant)
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) receive(intent)
         setContent {
@@ -88,9 +100,48 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+                    if (!BuildConfig.DEBUG) AndroidUpdatePrompt()
                 }
             }
         }
+    }
+
+    @Composable
+    private fun AndroidUpdatePrompt() {
+        val updates = remember { AndroidUpdates(BuildConfig.API_BASE_URL) }
+        val uriHandler = LocalUriHandler.current
+        var release by remember { mutableStateOf<AndroidRelease?>(null) }
+        var dismissedVersion by rememberSaveable { mutableStateOf(0) }
+        var downloadFailed by remember { mutableStateOf(false) }
+        LaunchedEffect(updates) {
+            release = withContext(Dispatchers.IO) { updates.availableAfter(BuildConfig.VERSION_CODE) }
+        }
+        val available = release?.takeIf { it.versionCode != dismissedVersion } ?: return
+        val downloadUrl = updates.downloadUrl ?: return
+        val dismiss = { dismissedVersion = available.versionCode }
+        AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text(stringResource(R.string.android_update_title)) },
+            text = {
+                Text(
+                    if (downloadFailed) stringResource(R.string.android_update_download_failed)
+                    else stringResource(R.string.android_update_body, available.versionName),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    try {
+                        uriHandler.openUri(downloadUrl.toString())
+                        dismiss()
+                    } catch (_: IllegalArgumentException) {
+                        downloadFailed = true
+                    }
+                }) { Text(stringResource(R.string.android_update_download)) }
+            },
+            dismissButton = {
+                TextButton(onClick = dismiss) { Text(stringResource(R.string.android_update_later)) }
+            },
+        )
     }
 
     override fun onNewIntent(intent: Intent) {

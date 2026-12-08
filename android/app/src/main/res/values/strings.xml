@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Miveralta</string>
+    <string name="app_name">Family Assistant</string>
+    <string name="android_update_title">Update available</string>
+    <string name="android_update_body">Version %1$s is ready. Download the APK and open it to update the app.</string>
+    <string name="android_update_download">Download APK</string>
+    <string name="android_update_later">Later</string>
+    <string name="android_update_download_failed">Could not open the download link. Try again or download the APK from the web login page.</string>
 
     <string name="enroll_welcome_title">Welcome</string>
     <string name="enroll_welcome_body">To connect this phone to the family assistant, enter your name. The administrator will confirm it.</string>

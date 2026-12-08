@@ -75,13 +75,30 @@ jobs:
             exit 1
           fi
           "$apksigner_path" verify "$apk"
+          aapt_path="$(find "$ANDROID_HOME/build-tools" -type f -name aapt -print -quit)"
+          "$aapt_path" dump badging "$apk" | python3 -c '
+          import json, pathlib, re, sys
+
+          match = re.search(
+              r"^package: name=\x27ru\.miveralta\.assistant\x27 versionCode=\x27([0-9]+)\x27 versionName=\x27([^\x27]+)\x27",
+              sys.stdin.read(),
+              re.MULTILINE,
+          )
+          if match is None:
+              raise SystemExit("Could not read version from the signed Assistant APK.")
+          pathlib.Path(sys.argv[1]).write_text(json.dumps({
+              "version_code": int(match[1]), "version_name": match[2],
+          }) + "\n")
+          ' "$(dirname "$apk")/android-release.json"
       - name: Remove Android signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/assistant-release.p12"
       - uses: actions/upload-artifact@v4
         with:
           name: miveralta-release-apk-${{ github.run_id }}
-          path: android/app/build/outputs/apk/release/app-release.apk
+          path: |
+            android/app/build/outputs/apk/release/app-release.apk
+            android/app/build/outputs/apk/release/android-release.json
           if-no-files-found: error
           retention-days: 90
 
@@ -102,8 +119,10 @@ jobs:
         with:
           name: miveralta-release-apk-${{ github.run_id }}
           path: release-apk
-      - name: Add APK to Admin Web assets
-        run: install -D -m 0644 release-apk/app-release.apk admin-web/public/miveralta-assistant.apk
+      - name: Add APK and version metadata to Admin Web assets
+        run: |
+          install -D -m 0644 release-apk/app-release.apk admin-web/public/miveralta-assistant.apk
+          install -D -m 0644 release-apk/android-release.json admin-web/public/android-release.json
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:

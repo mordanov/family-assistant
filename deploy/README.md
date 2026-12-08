@@ -271,4 +271,7 @@ docker compose up -d --no-deps --force-recreate assistant-api
 - A successful `main` push builds a signed APK artifact, then bundles it into the
   backend image. The login page links to the unauthenticated download at
   `/admin/miveralta-assistant.apk` and displays a QR code for the same URL.
+  The same image serves `/admin/android-release.json` with the signed APK's
+  `version_code` and `version_name`. The Android release checks it at startup
+  and offers a browser download for a newer version; installation is manual.
   Production promotion remains manual.
