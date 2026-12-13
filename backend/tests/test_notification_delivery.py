@@ -5,11 +5,13 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
+import pytest
 
 from app.core.clock import utcnow
 from app.domains.identity.models import Device, Family, User
 from app.domains.jobs import queue
 from app.domains.jobs.models import Job
+from app.domains.notifications import delivery as delivery_worker
 from app.domains.notifications.delivery import (
     FcmPushSender,
     PushInvalidToken,
@@ -41,7 +43,9 @@ class FakeSender:
         return outcome
 
 
-async def _queued_delivery(env: Env) -> tuple[UUID, UUID, UUID]:
+async def _queued_delivery(
+    env: Env, *, available_at: datetime | None = None
+) -> tuple[UUID, UUID, UUID]:
     async with env.app.state.db.sessionmaker.begin() as db:
         family = Family(name="Push worker", timezone="Europe/Madrid")
         db.add(family)
@@ -98,6 +102,7 @@ async def _queued_delivery(env: Env) -> tuple[UUID, UUID, UUID]:
             "reminder.deliver",
             {"delivery_id": str(delivery.id)},
             f"reminder-delivery:{delivery.id}",
+            available_at=available_at,
         )
         return job.id, delivery.id, registration.id
 
@@ -272,8 +277,12 @@ async def test_missing_fcm_configuration_is_an_explicit_failure(env: Env) -> Non
         assert job is not None and job.status == "failed"
 
 
-async def test_worker_defers_a_retry_that_falls_inside_quiet_hours(env: Env) -> None:
-    job_id, delivery_id, _ = await _queued_delivery(env)
+async def test_worker_defers_a_retry_that_falls_inside_quiet_hours(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime(2026, 12, 8, 22, 30, tzinfo=UTC)
+    monkeypatch.setattr(delivery_worker, "utcnow", lambda: now)
+    job_id, delivery_id, _ = await _queued_delivery(env, available_at=now)
     async with env.app.state.db.sessionmaker.begin() as db:
         delivery = await db.get(NotificationDeliveryRow, delivery_id)
         assert delivery is not None
@@ -282,7 +291,6 @@ async def test_worker_defers_a_retry_that_falls_inside_quiet_hours(env: Env) -> 
         preference.quiet_start = time(22, 0)
         preference.quiet_end = time(7, 0)
     sender = FakeSender([PushResult(provider_message_id="not-sent-during-quiet-hours")])
-    now = datetime(2026, 12, 8, 22, 30, tzinfo=UTC)
 
     assert await process_delivery_once(env.app.state.db, sender, now=now)
     async with env.app.state.db.sessionmaker() as db:
