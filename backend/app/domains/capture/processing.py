@@ -3,6 +3,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
+from re import search
 from typing import Any, Literal, Protocol
 from uuid import UUID
 
@@ -67,6 +68,47 @@ Processor = Callable[[CaptureWork], Awaitable[ProcessingResult]] | ProcessorProt
 
 async def intake(_: CaptureWork) -> ProcessingResult:
     return ProcessingResult("needs_review", {"disposition": "awaiting_interpretation"})
+
+
+def _fallback_text(capture: CaptureRow, disposition: str) -> str:
+    russian = bool(search(r"[А-Яа-яЁё]", capture.text or capture.transcript or ""))
+    if disposition == "awaiting_interpretation":
+        return (
+            "Сообщение сохранено. Автоматическая обработка отключена; действия не выполнены."
+            if russian
+            else "Message saved. Automatic processing is off; no action was taken."
+        )
+    if disposition == "attachment_without_supported_text":
+        return (
+            "Вложение сохранено, но я не смог прочитать его содержимое. Опишите его текстом."
+            if russian
+            else "Attachment saved, but I couldn't read its contents. Describe it in a message."
+        )
+    if disposition == "superseded":
+        return (
+            "Это сообщение заменено более новым; отдельно я его не обрабатывал."
+            if russian
+            else "A newer message replaced this one; it wasn't processed separately."
+        )
+    if disposition == "failed":
+        if capture.failure_retryable:
+            return (
+                "Не удалось обработать сообщение. Оно сохранено; "
+                "повторите попытку в истории записей."
+                if russian
+                else "I couldn't process this message. The original is saved; "
+                "you can retry in Capture History."
+            )
+        return (
+            "Не удалось обработать сообщение. Оно сохранено."
+            if russian
+            else "I couldn't process this message. The original is saved."
+        )
+    return (
+        "Сообщение сохранено. Не удалось подготовить ответ о результате."
+        if russian
+        else "Message saved. I couldn't prepare a reply with the result."
+    )
 
 
 class _Deferred:
@@ -168,7 +210,12 @@ async def _project(
         .join(CaptureRow, CaptureRow.id == ProcessingRun.capture_id)
         .options(
             load_only(
-                CaptureRow.id, CaptureRow.family_id, CaptureRow.owner_id, CaptureRow.conversation_id
+                CaptureRow.id,
+                CaptureRow.family_id,
+                CaptureRow.owner_id,
+                CaptureRow.conversation_id,
+                CaptureRow.text,
+                CaptureRow.transcript,
             )
         )
         .where(
@@ -188,6 +235,7 @@ async def _project(
         run.status = capture.status = "failed"
         capture.failure_code = job.last_error or "processing_failed"
         capture.failure_retryable = capture.failure_code != "capture_unavailable"
+        await conversation.append(db, capture, "assistant", _fallback_text(capture, "failed"))
     elif job.status == "completed" and result is not None:
         reply = result.reply
         if reply is not None:
@@ -247,6 +295,11 @@ async def _project(
                     now,
                     now + conversation.INTERACTION_TTL,
                 )
+        else:
+            disposition = result.interpretation.get("disposition", "")
+            await conversation.append(
+                db, capture, "assistant", _fallback_text(capture, disposition)
+            )
         db.add(Interpretation(run_id=run.id, result=result.interpretation))
     else:
         return

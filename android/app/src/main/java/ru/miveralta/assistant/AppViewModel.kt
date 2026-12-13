@@ -1741,9 +1741,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    internal fun refreshConversation(owner: UUID) {
+    internal fun refreshConversation(owner: UUID, automatic: Boolean = false) {
         val current = _conversation.value
         if (current.owner != owner) return
+        if (automatic && conversationJob?.isActive == true) return
         val snapshot = current.snapshot
         if (snapshot == null) {
             restoreConversation(owner)
@@ -1752,7 +1753,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         conversationJob?.cancel()
         conversationJob = viewModelScope.launch {
             try {
-                _conversation.value = current.copy(loading = true, unavailable = false)
+                if (!automatic) _conversation.value = current.copy(loading = true, unavailable = false)
                 _conversation.value = ConversationUiState(
                     owner = owner,
                     snapshot = conversations.catchUp(owner, snapshot),
@@ -1760,7 +1761,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                _conversation.value = current.copy(loading = false, unavailable = true)
+                if (!automatic) _conversation.value = current.copy(loading = false, unavailable = true)
             }
         }
     }
