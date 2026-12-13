@@ -36,6 +36,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -74,6 +75,10 @@ internal fun ChatScreen(owner: UUID, viewModel: AppViewModel, modifier: Modifier
     var received by remember { mutableStateOf(false) }
     var captureStatuses by remember { mutableStateOf<Map<String, CaptureStatus>>(emptyMap()) }
     val snapshot = conversation.snapshot
+    val showLoading = conversation.loading && snapshot == null
+    val showUnavailable = conversation.unavailable
+    val showEmpty = snapshot != null && snapshot.messages.isEmpty() && !conversation.loading
+    val showOlder = snapshot?.olderCursor != null
     val messageCaptureIds = snapshot?.messages.orEmpty().mapNotNull { it.captureId?.toString() }.toSet()
     val unsent = rows.filter { it.state != "sent" }
     val sentRows = rows
@@ -145,9 +150,19 @@ internal fun ChatScreen(owner: UUID, viewModel: AppViewModel, modifier: Modifier
         }
     }
 
+    LaunchedEffect(owner, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                viewModel.refreshConversation(owner, automatic = true)
+                delay(5_000)
+            }
+        }
+    }
+
     LaunchedEffect(snapshot?.messages?.lastOrNull()?.id, unsent.size, recentSent.size) {
-        val lastIndex = snapshot?.messages.orEmpty().size + unsent.size + recentSent.size - 1
-        if (lastIndex >= 0) listState.animateScrollToItem(lastIndex)
+        val turns = snapshot?.messages.orEmpty().size + unsent.size + recentSent.size
+        val headers = listOf(showLoading, showUnavailable, showEmpty, showOlder).count { it }
+        if (turns > 0) listState.animateScrollToItem(headers + turns - 1)
     }
 
     Column(modifier.fillMaxSize().imePadding()) {
@@ -156,10 +171,10 @@ internal fun ChatScreen(owner: UUID, viewModel: AppViewModel, modifier: Modifier
             modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (conversation.loading && snapshot == null) {
+            if (showLoading) {
                 item { Text(stringResource(R.string.chat_loading)) }
             }
-            if (conversation.unavailable) {
+            if (showUnavailable) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(stringResource(R.string.chat_unavailable))
@@ -169,11 +184,11 @@ internal fun ChatScreen(owner: UUID, viewModel: AppViewModel, modifier: Modifier
                     }
                 }
             }
-            if (snapshot != null && snapshot.messages.isEmpty() && !conversation.loading) {
+            if (showEmpty) {
                 item { Text(stringResource(R.string.chat_empty)) }
             }
             snapshot?.let { current ->
-                if (current.olderCursor != null) item {
+                if (showOlder) item {
                     TextButton(
                         enabled = !conversation.loading,
                         onClick = { viewModel.loadOlderConversation(owner) },

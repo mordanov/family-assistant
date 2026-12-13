@@ -93,6 +93,40 @@ async def test_capture_keeps_original_url_without_normalizing_it(env: Env) -> No
     assert capture.json()["original"]["url"] == url
 
 
+async def test_intake_without_ai_replies_to_each_message_once(env: Env) -> None:
+    from app.domains.capture.processing import process_once
+
+    headers = bearer((await enrolled_device(env))["access_token"])
+    captures = [
+        (
+            await env.member.post(
+                f"{API}/captures",
+                json={**PAYLOAD, "text": text},
+                headers={**headers, "Idempotency-Key": str(uuid4())},
+            )
+        ).json()
+        for text in ("Add a task", "Добавь задачу")
+    ]
+    assert await process_once(env.app.state.db)
+    assert await process_once(env.app.state.db)
+    assert not await process_once(env.app.state.db)
+    turns = await env.member.get(
+        f"{API}/conversations/{captures[0]['conversation_id']}/messages", headers=headers
+    )
+    replies = {
+        row["capture_id"]: row["text"]
+        for row in turns.json()["items"]
+        if row["role"] == "assistant"
+    }
+    assert replies == {
+        captures[0]["id"]: "Message saved. Automatic processing is off; no action was taken.",
+        captures[1]["id"]: (
+            "Сообщение сохранено. Автоматическая обработка отключена; действия не выполнены."
+        ),
+    }
+    assert len(turns.json()["items"]) == 4
+
+
 async def test_enqueue_failure_rolls_back_capture_and_job(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -184,6 +218,17 @@ async def test_worker_timeout_and_retry_preserve_original_and_version_history(en
     assert failed["original"]["text"] == PAYLOAD["text"]
     assert failed["failure"]["code"] == "processing_timeout"
     assert failed["failure"]["retryable"] is True
+    turns = await env.member.get(
+        f"{API}/conversations/{failed['conversation_id']}/messages", headers=headers
+    )
+    replies = [
+        row["text"]
+        for row in turns.json()["items"]
+        if row["role"] == "assistant" and row["capture_id"] == str(capture_id)
+    ]
+    assert replies == [
+        "I couldn't process this message. The original is saved; you can retry in Capture History."
+    ]
 
     headers["Idempotency-Key"] = str(uuid4())
     for _ in range(2):

@@ -38,7 +38,7 @@
 
 **Source:** Capture processing and member interaction-resolution request.\
 **Sink:** Sequenced conversation messages, interaction/action state and, for answer/choice, a chat-text capture.\
-**Transformations:** Append user capture message → process conversation context → append assistant reply/prompt/action → validate idempotency, state and expiry during resolution → persist resolution or confirmation/rejection.\
+**Transformations:** Append user capture message → process conversation context → append assistant reply/prompt/action, or a deterministic receipt or error if processing ends without a reply → validate idempotency, state and expiry during resolution → persist resolution or confirmation/rejection. Android catches up by sequence while the chat is visible so late replies arrive even after the original message is visible.\
 **Shape at each step:** `{conversation_id, capture_id, seq, role, text}` messages; typed resolve request; interaction/action result.\
 **Source:** `backend/app/domains/capture/service.py:155-205`; `backend/app/domains/capture/processing.py:130-204`; `backend/app/domains/capture/conversation.py:96-120,352-420`; `backend/app/api/v1/member.py:379-410`.
 
