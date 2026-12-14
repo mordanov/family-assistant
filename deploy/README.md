@@ -125,6 +125,17 @@ docker compose exec assistant-worker python -m scripts.capture_jobs reprocess \
   --idempotency-key REQUEST_UUID --version intake-v2
 ```
 
+### Local command rules
+
+Set `ASSISTANT_LOCAL_RULES_ENABLED=true` on the production worker (or
+`MIVERALTA_LOCAL_RULES_ENABLED=true` for local Compose). Keep AI and embeddings
+disabled: the worker rejects enabling either alongside local rules. No provider
+credentials are required. Try `Создай задачу: Купить молоко` or
+`Remind me tomorrow at 09:00: Buy milk`; confirm the proposed action in chat.
+Links, audio, and unsupported commands are saved without being interpreted.
+Clearing the flag restores save-only processing without invalidating existing
+confirmations; keep the current image so it can still read private-task snapshots.
+
 ### Assistant AI worker
 
 Stop the old API, worker, and scheduler before migration `0006`: an old API

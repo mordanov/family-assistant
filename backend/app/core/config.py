@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     raw_audio_retention_days: int = Field(default=30, ge=1, le=3650)
     privacy_export_retention_days: int = Field(default=7, ge=1, le=30)
     audit_retention_days: int = Field(default=365, ge=1, le=3650)
+    local_rules_enabled: bool = False
     ai_enabled: bool = False
     openai_api_key: SecretStr | None = None
     openai_extraction_model: str | None = None
@@ -92,6 +93,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_secrets(self) -> "Settings":
+        if self.local_rules_enabled and (self.ai_enabled or self.embeddings_enabled):
+            raise ValueError("Local rules cannot be combined with AI or external embeddings")
         if self.ai_enabled and not (
             self.openai_api_key and self.openai_extraction_model and self.openai_transcription_model
         ):

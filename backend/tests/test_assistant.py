@@ -13,6 +13,138 @@ from tests.test_identity import API, Env, bearer, enrolled_device
 from tests.test_identity import env as env  # noqa: F401
 
 
+@pytest.mark.parametrize(
+    ("text", "intent", "table", "title"),
+    [
+        ("Создай задачу: Купить молоко", "task.create", "tasks", "Купить молоко"),
+        ("Remind me tomorrow at 09:00: Buy milk", "reminder.create", "reminders", "Buy milk"),
+    ],
+)
+@pytest.mark.parametrize("decision", ["confirm", "reject"])
+async def test_local_command_requires_owner_confirmation(
+    env: Env, text: str, intent: str, table: str, title: str, decision: str
+) -> None:
+    from app.domains.capture.local_rules import process_local_command
+
+    owner = bearer((await enrolled_device(env, "Local owner"))["access_token"])
+    peer = bearer((await enrolled_device(env, "Local peer"))["access_token"])
+    response = await env.member.post(
+        f"{API}/captures",
+        json={**PAYLOAD, "text": text},
+        headers={**owner, "Idempotency-Key": str(uuid4())},
+    )
+    assert response.status_code == 202
+    assert await process_once(env.app.state.db, process_local_command)
+    actions = (await env.member.get(f"{API}/actions", headers=owner)).json()["items"]
+    assert len(actions) == 1 and actions[0]["status"] == "awaiting_confirmation"
+    assert actions[0]["intent"] == intent
+    interaction = f"{API}/interactions/{actions[0]['interaction_id']}"
+    proposed = (await env.member.get(interaction, headers=owner)).json()["proposed_action"]
+    assert any(detail["value"] == title for detail in proposed["details"])
+    query = "SELECT title FROM tasks" if table == "tasks" else "SELECT title FROM reminders"
+    assert not await env.sql(query)
+    body = {"type": "confirm", "action_digest": proposed["action_digest"]}
+    key = str(uuid4())
+    assert (
+        await env.member.post(
+            f"{interaction}/resolve", json=body, headers={**peer, "Idempotency-Key": key}
+        )
+    ).status_code == 404
+    resolution = body if decision == "confirm" else {"type": "reject"}
+    for _ in range(2):
+        resolved = await env.member.post(
+            f"{interaction}/resolve", json=resolution, headers={**owner, "Idempotency-Key": key}
+        )
+        assert resolved.status_code == 200
+    if decision == "reject":
+        assert not await env.sql(query)
+    elif intent == "task.create":
+        assert await env.sql("SELECT title, visibility FROM tasks") == [(title, "private")]
+    else:
+        assert await env.sql("SELECT title, recipient_member_id = owner_id FROM reminders") == [
+            (title, True)
+        ]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected", "clarifies"),
+    [
+        ("Создай задачу:", "Укажите название", True),
+        ("Напомни мне завтра: Купить молоко", "дату и время", True),
+        ("Обновить календарь", "Действие не выполнено", False),
+        ("Create task: First; remind me tomorrow at 09:00: Second", "one command", False),
+        ("Создай задачу: Купить молоко; обнови календарь", "одну команду", False),
+        ("Remind me every day at 09:00: Buy milk", "future date and time", True),
+        ("Remind me 2099-10-25 at 02:30: Buy milk", "UTC offset", True),
+        ("Create task: https://example.com", "without a link", False),
+    ],
+)
+async def test_local_command_replies_without_unsafe_proposal(
+    env: Env, text: str, expected: str, clarifies: bool
+) -> None:
+    from app.domains.capture.local_rules import process_local_command
+
+    owner = bearer((await enrolled_device(env, "Local owner"))["access_token"])
+    response = await env.member.post(
+        f"{API}/captures",
+        json={**PAYLOAD, "text": text},
+        headers={**owner, "Idempotency-Key": str(uuid4())},
+    )
+    assert response.status_code == 202
+    assert await process_once(env.app.state.db, process_local_command)
+    replies = await env.sql("SELECT text FROM conversation_messages WHERE role = 'assistant'")
+    assert len(replies) == 1 and expected in replies[0][0]
+    pending = await env.sql("SELECT type FROM pending_interactions")
+    assert pending == ([("clarification",)] if clarifies else [])
+    assert not await env.sql("SELECT title FROM tasks UNION ALL SELECT title FROM reminders")
+
+
+@pytest.mark.parametrize("flag", ["ai_enabled", "embeddings_enabled"])
+def test_local_command_mode_rejects_external_processing(flag: str) -> None:
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    assert not Settings.model_validate({}).local_rules_enabled
+    with pytest.raises(ValidationError, match="Local rules cannot be combined"):
+        Settings.model_validate({"local_rules_enabled": True, flag: True})
+
+
+async def test_local_command_worker_processes_without_outbound_requests(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    from app.core.config import Settings
+    from app.domains.capture.processing import Processor
+    from app.infrastructure.db import Database
+    from scripts import capture_jobs
+
+    owner = bearer((await enrolled_device(env, "Local owner"))["access_token"])
+    response = await env.member.post(
+        f"{API}/captures",
+        json={**PAYLOAD, "text": "Create task: Buy apples"},
+        headers={**owner, "Idempotency-Key": str(uuid4())},
+    )
+    assert response.status_code == 202
+
+    async def no_request(*args: object, **kwargs: object) -> None:
+        raise AssertionError("Local capture processing must not call a provider")
+
+    async def run_one(database: Database, mode: str, *, processor: Processor, **_: object) -> None:
+        assert mode == "worker"
+        assert await process_once(database, processor)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(httpx.AsyncClient, "send", no_request)
+        patch.setattr(capture_jobs, "_loop", run_one)
+        await capture_jobs._worker(
+            env.app.state.db, Settings.model_validate({"local_rules_enabled": True})
+        )
+    action = (await env.member.get(f"{API}/actions", headers=owner)).json()["items"][0]
+    assert action["status"] == "awaiting_confirmation"
+
+
 def test_extraction_accepts_bounded_topics_and_reference_candidates() -> None:
     from app.domains.capture.assistant_types import Extraction
 

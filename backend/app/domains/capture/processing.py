@@ -57,6 +57,7 @@ class ProcessingResult:
     share_request: actions.ShareRequest | None = None
     proposed_intents: tuple[ProposedIntent, ...] = ()
     temporal_resolutions: tuple[Resolution | None, ...] = ()
+    private_task: tuple[str, Literal["en", "ru"]] | None = None
 
 
 class ProcessorProtocol(Protocol):
@@ -256,6 +257,19 @@ async def _project(
             )
             if reply.asks:
                 await conversation.add_prompt(db, message, reply.text, list(reply.options))
+            elif result.private_task is not None:
+                title, locale = result.private_task
+                action = actions.PrivateTaskConfirmation(
+                    family=access.family_id,
+                    owner=access.member_id,
+                    source_capture_id=capture.id,
+                    title=title,
+                    locale=locale,
+                )
+                message.text = action.summary
+                await actions.stage_assignment(
+                    db, access, message, action, now, now + conversation.INTERACTION_TTL
+                )
             elif result.proposed_intents:
                 execution = await actions.execute_domain_intents(
                     db,

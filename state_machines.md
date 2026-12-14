@@ -39,6 +39,7 @@
 - Processing starts with capture and run set to processing.
 - A pending job projects to received; failed job projects to failed; a completed job with a result projects to that result status.
 - A terminal run appends its outcome to the owner's conversation in the same transaction. Retried jobs do not append an error while still pending.
+- A recognized local command stages a private task or one-time personal reminder as a pending confirmation; only exact owner confirmation can create the record. Missing or ambiguous details create a clarification instead.
 **Source:** `backend/app/api/v1/schemas/assistant.py:17`; `backend/app/domains/capture/processing.py:128,172-186`.
 
 ## Pending interaction

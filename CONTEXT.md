@@ -43,6 +43,7 @@ _Avoid_: Dialog
 
 **Action**:
 An assistant intent with a validated local result or an owner-bound confirmation; extraction evidence and idempotent outcomes prevent untrusted or replayed turns from applying unintended changes.
+Local rules require owner confirmation before creating a private task or a one-time personal reminder.
 _Avoid_: Command
 <!-- source: backend/app/api/v1/schemas/assistant.py:105-149,255-267; backend/app/domains/capture/assistant_types.py:9-61; backend/app/domains/capture/actions.py:463-530,576-600 -->
 
