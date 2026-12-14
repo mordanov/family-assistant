@@ -115,6 +115,26 @@ class TaskAssignment(BaseModel):
         )
 
 
+class PrivateTaskConfirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    intent: Literal["task.create"] = "task.create"
+    policy: Literal["confirm-private-task-v1"] = "confirm-private-task-v1"
+    family: UUID
+    owner: UUID
+    source_capture_id: UUID
+    title: str = Field(min_length=1, max_length=200)
+    locale: Literal["en", "ru"]
+
+    @property
+    def summary(self) -> str:
+        return (
+            f"Создать личную задачу «{self.title}»?"
+            if self.locale == "ru"
+            else f"Create private task “{self.title}”?"
+        )
+
+
 class ReminderConfirmation(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
@@ -204,13 +224,17 @@ class StaleAction(ApiError):
         super().__init__(409, ErrorCode.INTERACTION_STALE, "Action no longer matches confirmation")
 
 
-ActionSnapshot = ShareNote | TaskAssignment | ReminderConfirmation | RecipeConfirmation
+ActionSnapshot = (
+    ShareNote | TaskAssignment | PrivateTaskConfirmation | ReminderConfirmation | RecipeConfirmation
+)
 
 
 def snapshot(row: PendingInteraction) -> ActionSnapshot:
     if row.action_snapshot is None:
         raise ValueError("confirmation is missing its action snapshot")
     if row.action_snapshot["intent"] == "task.create":
+        if row.action_snapshot.get("policy") == "confirm-private-task-v1":
+            return PrivateTaskConfirmation.model_validate(row.action_snapshot)
         return TaskAssignment.model_validate(row.action_snapshot)
     if row.action_snapshot["intent"] == "reminder.create":
         return ReminderConfirmation.model_validate(row.action_snapshot)
@@ -289,6 +313,14 @@ def preview(row: PendingInteraction) -> ProposedAction:
                     value="Текущая заметка" if action.locale == "ru" else "Current capture",
                 )
             )
+    elif isinstance(action, PrivateTaskConfirmation):
+        details = [
+            ActionDetail(label="Задача" if action.locale == "ru" else "Task", value=action.title),
+            ActionDetail(
+                label="Доступ" if action.locale == "ru" else "Visibility",
+                value="Только мне" if action.locale == "ru" else "Private",
+            ),
+        ]
     elif isinstance(action, ReminderConfirmation):
         details = [
             ActionDetail(
@@ -436,6 +468,16 @@ def record_view(row: PendingInteraction, now: datetime) -> ActionRecord:
                 intent=action.intent,
                 summary="Задача назначена." if action.locale == "ru" else "Task assigned.",
                 undo_available=True,
+            )
+        elif isinstance(action, PrivateTaskConfirmation):
+            status = "succeeded"
+            result = DoneResult(
+                type="done",
+                intent=action.intent,
+                summary="Личная задача создана."
+                if action.locale == "ru"
+                else "Private task created.",
+                undo_available=False,
             )
         elif isinstance(action, ReminderConfirmation):
             status = "succeeded"
@@ -600,7 +642,7 @@ async def stage_assignment(
     db: AsyncSession,
     access: ContentAccess,
     message: ConversationMessage,
-    action: TaskAssignment,
+    action: TaskAssignment | PrivateTaskConfirmation,
     now: datetime,
     expires_at: datetime,
 ) -> None:
@@ -683,10 +725,14 @@ async def lock_target(
         if action.family != access.family_id or action.owner != access.member_id:
             return None
         return None
-    if isinstance(action, ReminderConfirmation):
+    if isinstance(action, (PrivateTaskConfirmation, ReminderConfirmation)):
         if action.family != access.family_id or action.owner != access.member_id:
             return None
-        target_id = action.reminder.source_capture_id
+        target_id = (
+            action.source_capture_id
+            if isinstance(action, PrivateTaskConfirmation)
+            else action.reminder.source_capture_id
+        )
         if target_id is None:
             return None
         return await db.scalar(
@@ -788,6 +834,21 @@ async def decide(
                     )
                 }
             ),
+        )
+    elif isinstance(action, PrivateTaskConfirmation):
+        if (
+            action.family != access.family_id
+            or action.owner != access.member_id
+            or superseded
+            or note is None
+            or note.id != action.source_capture_id
+        ):
+            raise StaleAction()
+        await task_service.create(
+            db,
+            access,
+            uuid5(NAMESPACE_URL, f"assistant-confirm:{row.id}"),
+            TaskCreate(title=action.title, visibility="private", source_capture_ids=[note.id]),
         )
     elif isinstance(action, ReminderConfirmation):
         if (

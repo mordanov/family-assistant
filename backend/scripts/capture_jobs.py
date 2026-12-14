@@ -98,6 +98,7 @@ async def _worker(database: Database, settings: Settings) -> None:
     import httpx
 
     from app.domains.capture.assistant import Assistant
+    from app.domains.capture.local_rules import process_local_command
     from app.domains.capture.processing import intake
     from app.domains.google.client import GoogleClient
     from app.domains.notifications.delivery import FcmPushSender
@@ -115,16 +116,17 @@ async def _worker(database: Database, settings: Settings) -> None:
     has_external_worker = (
         settings.ai_enabled or settings.embeddings_enabled or settings.fcm_project_id is not None
     )
+    processor: Processor = process_local_command if settings.local_rules_enabled else intake
     try:
         if not has_external_worker:
             await _loop(
                 database,
                 "worker",
+                processor=processor,
                 privacy_settings=settings,
                 privacy_google_provider=google_provider,
             )
             return
-        processor: Processor = intake
         embedding_provider = None
         push_sender = None
         key = settings.openai_api_key
