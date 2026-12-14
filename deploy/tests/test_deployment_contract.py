@@ -333,7 +333,27 @@ class DeploymentContractTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("immutable Assistant image digest", result.stderr)
 
-    def test_promotion_is_manual_and_uses_a_successful_main_run_artifact(self) -> None:
+    def test_main_push_promotes_only_the_digest_that_passed_staging(self) -> None:
+        workflow = WORKFLOW.read_text()
+        promotion = workflow.split("  promote-production:", 1)[1]
+        self.assertIn("needs: [publish-backend, staging]", promotion)
+        self.assertIn("github.ref == 'refs/heads/main'", promotion)
+        self.assertIn("!cancelled()", promotion)
+        self.assertIn(
+            "(github.event_name == 'push' && needs.staging.result == 'success')",
+            promotion,
+        )
+        self.assertIn(
+            "PUBLISHED_IMAGE_REFERENCE: ${{ needs.publish-backend.outputs.image_reference }}",
+            promotion,
+        )
+        self.assertIn('image_reference="$PUBLISHED_IMAGE_REFERENCE"', promotion)
+        self.assertIn(
+            "github.event_name == 'workflow_dispatch' && inputs.rollback_schema_compatible",
+            promotion,
+        )
+
+    def test_manual_promotion_uses_a_successful_main_run_artifact(self) -> None:
         workflow = WORKFLOW.read_text()
         self.assertRegex(workflow, r"workflow_dispatch:")
         self.assertIn("staging_run_id", workflow)
@@ -349,6 +369,7 @@ class DeploymentContractTests(unittest.TestCase):
         self.assertRegex(workflow, r"ghcr\.io/[^ ]+@sha256:")
         self.assertIn("github.ref == 'refs/heads/main'", workflow)
         promotion = workflow.split("  promote-production:", 1)[1]
+        self.assertEqual(promotion.count("if: github.event_name == 'workflow_dispatch'"), 2)
         self.assertNotIn("docker/build-push-action", promotion)
 
     def test_deployment_setup_documents_external_protection_requirements(self) -> None:

@@ -29,11 +29,17 @@ The script uses `docker compose` when available and falls back to the standalone
 without requiring GitHub Actions run IDs; authenticate to GHCR first if the
 package is private. This does not touch the normal `miveralta-local` project.
 
-Production is a separate manual **Build and deploy** `workflow_dispatch`.
-Provide the `staging_run_id` of a successful `main` staging run; the workflow verifies its
-event, branch, conclusion, and digest artifact before promotion. It does not
-rebuild the image. Configure the GitHub `production` Environment with required reviewers
-and restrict deployment branches to `main`. Configure these Environment secrets:
+Each push to `main` runs **Build and deploy** and automatically promotes that
+run's immutable image to production after its disposable staging job passes.
+PRs do not deploy. GitHub concurrency does not interrupt an active rollout,
+but a newer push can replace a pending run.
+
+For manual recovery, dispatch **Build and deploy** on `main` and provide the
+`staging_run_id` of a completed `main` push whose staging job succeeded. The
+workflow verifies the source run and reuses its digest artifact without
+rebuilding, even if the original production job failed. Restrict deployment
+branches for the GitHub `production` Environment to `main`. Enable required reviewers
+only if you want production jobs to wait for approval. Configure these Environment secrets:
 
 | Secret | Purpose |
 | --- | --- |
@@ -285,4 +291,4 @@ docker compose up -d --no-deps --force-recreate assistant-api
   The same image serves `/admin/android-release.json` with the signed APK's
   `version_code` and `version_name`. The Android release checks it at startup
   and offers a browser download for a newer version; installation is manual.
-  Production promotion remains manual.
+  Production promotion follows successful staging on `main`.
