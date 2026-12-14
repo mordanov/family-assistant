@@ -181,7 +181,11 @@ jobs:
 
   promote-production:
     name: Promote successful staging digest to production
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [publish-backend, staging]
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
+          (github.event_name == 'workflow_dispatch' ||
+           (github.event_name == 'push' && needs.staging.result == 'success')) }}
     runs-on: ubuntu-latest
     environment:
       name: production
@@ -195,6 +199,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Verify the source run is successful staging on main
+        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           STAGING_RUN_ID: ${{ inputs.staging_run_id }}
@@ -213,12 +218,18 @@ jobs:
               and run.get("event") == "push"
               and run.get("head_branch") == "main"
               and run.get("status") == "completed"
-              and run.get("conclusion") == "success"
           )
           if not valid:
               raise SystemExit("The selected run is not a successful main staging run.")
           '
+          staged=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$STAGING_RUN_ID/jobs" \
+            --jq '.jobs[] | select(.name == "Disposable digest staging" and .conclusion == "success") | .id')
+          [[ -n "$staged" ]] || {
+            echo "The selected run did not pass disposable staging."
+            exit 1
+          }
       - name: Download the source run's image digest
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/download-artifact@v4
         with:
           name: miveralta-image-${{ inputs.staging_run_id }}
@@ -227,9 +238,15 @@ jobs:
           run-id: ${{ inputs.staging_run_id }}
           path: staged-image
       - name: Validate immutable image reference
+        env:
+          PUBLISHED_IMAGE_REFERENCE: ${{ needs.publish-backend.outputs.image_reference }}
         run: |
           set -euo pipefail
-          image_reference="$(cat staged-image/image-digest.txt)"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            image_reference="$PUBLISHED_IMAGE_REFERENCE"
+          else
+            image_reference="$(cat staged-image/image-digest.txt)"
+          fi
           expected_prefix="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/miveralta-assistant-backend@sha256:"
           [[ "$image_reference" == "$expected_prefix"* ]] || {
             echo "The staging artifact contains an unexpected image reference."
@@ -248,5 +265,5 @@ jobs:
           PRODUCTION_SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
           PRODUCTION_SSH_KNOWN_HOSTS: ${{ secrets.PRODUCTION_SSH_KNOWN_HOSTS }}
           PRODUCTION_WEB_FOLDERS_DIR: ${{ vars.PRODUCTION_WEB_FOLDERS_DIR }}
-          ROLLBACK_SCHEMA_COMPATIBLE: ${{ inputs.rollback_schema_compatible }}
+          ROLLBACK_SCHEMA_COMPATIBLE: ${{ github.event_name == 'workflow_dispatch' && inputs.rollback_schema_compatible }}
         run: bash deploy/scripts/promote.sh "$IMAGE_REFERENCE"

@@ -132,8 +132,9 @@ record, not in application logs.
   provider settings; push delivery requires Firebase configuration. The MIV-25
   rehearsals made no live provider calls. Distinguish fixture-backed tests
   from live integration checks in release evidence.
-- The production promotion is a separate manual workflow dispatch for a
-  successful `main` staging run. Keep `rollback_schema_compatible` false unless
+- Production promotion now follows successful staging on pushes to `main`;
+  a separate manual workflow dispatch remains available for recovery.
+  Keep `rollback_schema_compatible` false unless
   the release migration has been reviewed and backward compatibility is
   explicitly confirmed. When compatibility is false, a post-migration failure
   intentionally halts for operator recovery instead of restoring an
